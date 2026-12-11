@@ -15,9 +15,34 @@ Gateway in Phase 5.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Event, RLock
+from time import time
 from typing import Any
+from uuid import uuid4
 
 from red_team.control_injection import AttackScenario, ControlInjectionAttacker
+from red_team.attacks.cloud_update import CloudUpdateAttack
+from red_team.attacks.ecu_update_threat import ECUUpdateThreatAttack
+from red_team.attacks.unlock_lock import UnlockLockAttack
+from red_team.attacks.geolocation_spoofing import GeolocationSpoofingAttack
+from red_team.attacks.vehicle_flag_charging import VehicleFlagChargingAttack
+from red_team.attacks.dashcam_rear_camera import DashCamRearCameraAttack
+from red_team.attacks.self_driving_control import SelfDrivingControlAttack
+from red_team.attacks.maintenance_log_manipulation import MaintenanceLogManipulationAttack
+
+
+# Requests resolve only through this source-controlled registry.
+ATTACK_REGISTRY = {
+    CloudUpdateAttack.attack_id: CloudUpdateAttack,
+    ECUUpdateThreatAttack.attack_id: ECUUpdateThreatAttack,
+    UnlockLockAttack.attack_id: UnlockLockAttack,
+    GeolocationSpoofingAttack.attack_id: GeolocationSpoofingAttack,
+    VehicleFlagChargingAttack.attack_id: VehicleFlagChargingAttack,
+    DashCamRearCameraAttack.attack_id: DashCamRearCameraAttack,
+    SelfDrivingControlAttack.attack_id: SelfDrivingControlAttack,
+    MaintenanceLogManipulationAttack.attack_id: MaintenanceLogManipulationAttack,
+}
 
 
 @dataclass(frozen=True)
@@ -74,3 +99,113 @@ class AttackManager:
             }
             for record in self.records
         ]
+
+
+class AttackExecutionManager:
+    """Allowlisted, asynchronous execution for dashboard attack modules."""
+
+    def __init__(self, event_callback=None, attack_dependencies: dict[str, dict[str, Any]] | None = None) -> None:
+        self._lock = RLock()
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="secureev-attack")
+        self._executions: dict[str, dict[str, Any]] = {}
+        self._active: str | None = None
+        self._futures: dict[str, Future] = {}
+        self._cancel_events: dict[str, Event] = {}
+        self._event_callback = event_callback
+        self._attack_dependencies = {
+            attack_id: dict(dependencies)
+            for attack_id, dependencies in (attack_dependencies or {}).items()
+        }
+
+    @staticmethod
+    def catalogue() -> list[dict[str, str]]:
+        return [
+            {"attack_id": cls.attack_id, "name": cls.display_name,
+             "description": cls.description, "target": cls.target}
+            for cls in ATTACK_REGISTRY.values()
+        ]
+
+    def start(self, attack_id: str, params: dict[str, Any], runtime: Any) -> dict[str, Any]:
+        attack = ATTACK_REGISTRY.get(attack_id)
+        if attack is None:
+            raise ValueError(f"Unknown attack ID: {attack_id}")
+        normalized = attack.validate(params)
+        with self._lock:
+            if self._active is not None:
+                raise RuntimeError("Another dashboard attack is already running.")
+            execution_id = str(uuid4())
+            record = {
+                "execution_id": execution_id, "attack_id": attack_id,
+                "name": attack.display_name, "target": attack.target,
+                "description": attack.description, "status": "running",
+                "started_at": time(), "parameters": normalized,
+                "result": None, "error": None,
+            }
+            self._executions[execution_id] = record
+            self._active = execution_id
+            cancel_event = Event()
+            self._cancel_events[execution_id] = cancel_event
+            self._publish(record)
+            self._futures[execution_id] = self._pool.submit(
+                self._run, execution_id, attack, runtime, normalized, cancel_event
+            )
+            return dict(record)
+
+    def _run(
+        self,
+        execution_id: str,
+        attack: Any,
+        runtime: Any,
+        params: dict[str, Any],
+        cancel_event: Event,
+    ) -> None:
+        try:
+            context = runtime if getattr(attack, "uses_runtime_context", False) else runtime.ota
+            dependencies = self._attack_dependencies.get(attack.attack_id, {})
+            if getattr(attack, "supports_cancellation", False):
+                result = attack.execute(context, params, cancel_event=cancel_event, **dependencies).as_dict()
+            elif attack.attack_id == "cloud_update":
+                result = attack.execute(
+                    context, params, execution_id=execution_id, **dependencies
+                ).as_dict()
+            else:
+                result = attack.execute(context, params, **dependencies).as_dict()
+            status = result["status"]
+            error = None
+        except Exception as exc:
+            result, status, error = None, "failed", str(exc)
+        with self._lock:
+            record = self._executions[execution_id]
+            record.update(status=status, result=result, error=error, finished_at=time())
+            self._active = None
+            self._publish(record)
+
+    def stop(self, execution_id: str) -> bool | None:
+        """Request cooperative cancellation; return None for unknown IDs."""
+        with self._lock:
+            record = self._executions.get(execution_id)
+            if record is None:
+                return None
+            if record.get("status") != "running":
+                return False
+            attack = ATTACK_REGISTRY.get(str(record.get("attack_id")))
+            if attack is None or not getattr(attack, "supports_cancellation", False):
+                return False
+            cancel_event = self._cancel_events.get(execution_id)
+            if cancel_event is None:
+                return False
+            cancel_event.set()
+            return True
+
+    def _publish(self, record: dict[str, Any]) -> None:
+        if self._event_callback:
+            self._event_callback({"type": "attack_execution", "execution": dict(record)})
+
+    def status(self, execution_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._executions.get(execution_id)
+            return dict(record) if record else None
+
+    def history(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in list(self._executions.values())[-limit:][::-1]]

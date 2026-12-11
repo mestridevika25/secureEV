@@ -147,6 +147,22 @@ class BMS(BaseECU):
 
         self.vehicle_state.last_updated = current_time
 
+    def receive_cloud_update(self, *, package_id: str, version: str,
+                             package_data: bytes, ota_result: dict) -> dict:
+        """Record BMS-side processing of the package after OTA validation."""
+        result = self.receive_firmware_update(
+            version=version, package_data=package_data, package_integrity="tampered",
+            ota_accepted=bool(ota_result["accepted"]),
+        )
+        result.update({
+            "package_id": package_id, "ota_receiver": ota_result["receiver"],
+            "signature_validation_performed": ota_result["signature_validation_performed"],
+            "signature_valid": ota_result["signature_valid"],
+            "rejection_reason": ota_result["rejection_reason"],
+        })
+        self.firmware_update_state = result
+        return dict(result)
+
     def telemetry(self) -> dict:
         data = super().telemetry()
 
@@ -156,6 +172,8 @@ class BMS(BaseECU):
             "battery_capacity_kwh": self.battery_capacity_kwh,
             "energy_consumed_kwh": round(self.energy_consumed_kwh, 4),
             "energy_charged_kwh": round(self.energy_charged_kwh, 4),
+            "firmware_version": self.firmware_version,
+            "update_state": dict(self.firmware_update_state),
         })
 
         return data
