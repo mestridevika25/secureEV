@@ -16,6 +16,7 @@ Design goals:
 from __future__ import annotations
 
 import time
+import hashlib
 from abc import ABC, abstractmethod
 from typing import Any, Dict
 
@@ -38,6 +39,50 @@ class BaseECU(ABC):
         self.status = "ONLINE"
         self.last_update_time = time.time()
         self.update_count = 0
+        self.firmware_version = str(vehicle_state.firmware_version)
+        self.firmware_update_state = {
+            "package_received": False,
+            "update_processing_status": "idle",
+            "target_ecu": ecu_id,
+            "previous_firmware_version": self.firmware_version,
+            "attempted_version": None,
+            "resulting_update_state": "idle",
+            "last_update_error": None,
+        }
+
+    def receive_firmware_update(
+        self,
+        *,
+        version: str,
+        package_data: bytes,
+        package_integrity: str,
+        ota_accepted: bool = True,
+    ) -> dict[str, Any]:
+        """Consume a simulated package and record this ECU's update result."""
+        if not version or not version.strip():
+            raise ValueError("Firmware version cannot be empty.")
+        if not isinstance(package_data, (bytes, bytearray)) or not package_data:
+            raise ValueError("package_data must be non-empty bytes.")
+        before = self.firmware_version
+        result = {
+            "package_received": True,
+            "package_status": "received",
+            "update_processing_status": "processed",
+            "target_ecu": self.ecu_id,
+            "previous_firmware_version": before,
+            "attempted_version": version.strip(),
+            "resulting_update_state": "applied" if ota_accepted else "rejected_by_ota",
+            "last_update_error": None if ota_accepted else "OTA manager rejected the package.",
+            "package_integrity": package_integrity,
+            "package_size": len(package_data),
+            "package_hash": hashlib.sha256(bytes(package_data)).hexdigest(),
+            "firmware_version": version.strip() if ota_accepted else before,
+            "update_state": "applied" if ota_accepted else "rejected",
+        }
+        if ota_accepted:
+            self.firmware_version = version.strip()
+        self.firmware_update_state = result
+        return dict(result)
 
     @abstractmethod
     def update(self) -> None:
@@ -75,6 +120,8 @@ class BaseECU(ABC):
             "timestamp": time.time(),
             "last_update_time": self.last_update_time,
             "update_count": self.update_count,
+            "firmware_version": self.firmware_version,
+            "firmware_update_state": dict(self.firmware_update_state),
         }
 
     def tick(self) -> Dict[str, Any]:

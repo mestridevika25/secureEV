@@ -36,6 +36,10 @@ class ChargingController(BaseECU):
         self.charger_connected = False
         self.fault_reason = None
         self.last_command = "initialized"
+        self.active_session_id = None
+        self.session_vehicle_id = None
+        self.vehicle_flag = "NORMAL"
+        self.session_status = "idle"
 
         self.vehicle_state.charging_state = "idle"
         self.vehicle_state.charge_port_locked = True
@@ -163,6 +167,42 @@ class ChargingController(BaseECU):
         self.vehicle_state.vehicle_disabled_flag = False
         self.last_command = "vehicle_enabled"
 
+    def apply_session_vehicle_flag(
+        self,
+        session_id: str,
+        vehicle_id: str,
+        vehicle_flag: str,
+    ) -> None:
+        """Record the vehicle identity and flag reported for a local session."""
+        if not self.is_online():
+            raise RuntimeError("Charging Controller is offline.")
+        if not session_id or not vehicle_id or not vehicle_flag:
+            raise ValueError("Session ID, vehicle ID, and vehicle flag are required.")
+        self.active_session_id = str(session_id)
+        self.session_vehicle_id = str(vehicle_id)
+        self.vehicle_flag = str(vehicle_flag)
+        self.session_status = "flagged" if self.vehicle_flag.upper() != "NORMAL" else self.vehicle_state.charging_state
+        self.last_command = "session_vehicle_flag_updated"
+
+    def consume_session_telemetry(self, message: dict) -> dict:
+        """Consume session identity and flag from the charging MQTT topic."""
+        if not isinstance(message, dict) or message.get("ecu") != "CHG":
+            raise ValueError("Charging telemetry envelope is invalid.")
+        data = message.get("data")
+        if not isinstance(data, dict):
+            raise ValueError("Charging telemetry data must be an object.")
+        session_id = data.get("session_id", data.get("active_session_id"))
+        vehicle_id = data.get("vehicle_id", data.get("session_vehicle_id"))
+        vehicle_flag = data.get("vehicle_flag")
+        if not all(isinstance(value, str) and value.strip() for value in (session_id, vehicle_id, vehicle_flag)):
+            return {"message_id": message.get("message_id"), "processed": False, "reason": "No complete session identity/flag in telemetry."}
+        self.apply_session_vehicle_flag(session_id, vehicle_id, vehicle_flag)
+        return {
+            "message_id": message.get("message_id"), "processed": True,
+            "session_id": self.active_session_id, "vehicle_id": self.session_vehicle_id,
+            "vehicle_flag": self.vehicle_flag, "session_status": self.session_status,
+        }
+
     def is_charging(self) -> bool:
         return (
             self.vehicle_state.charging_state == "charging"
@@ -179,5 +219,9 @@ class ChargingController(BaseECU):
             "vehicle_disabled_flag": self.vehicle_state.vehicle_disabled_flag,
             "fault_reason": self.fault_reason,
             "last_command": self.last_command,
+            "active_session_id": self.active_session_id,
+            "session_vehicle_id": self.session_vehicle_id,
+            "vehicle_flag": self.vehicle_flag,
+            "session_status": self.session_status,
         })
         return data

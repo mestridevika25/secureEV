@@ -37,6 +37,7 @@ class VehicleState:
 
     # Owned by BCM
     doors_locked: bool = True
+    # BCM's last successfully commanded door state; not physical readback.
     doors_open: bool = False
 
     # Owned by BMS

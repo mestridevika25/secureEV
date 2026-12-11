@@ -5,6 +5,7 @@ This is the only module that communicates directly with CARLA.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from io import BytesIO
 import math
 import random
@@ -13,6 +14,19 @@ import time
 
 import carla
 from PIL import Image
+
+DEFAULT_VEHICLE_BLUEPRINT = "vehicle.dodge.charger_2020"
+
+
+@dataclass(frozen=True)
+class CameraCapture:
+    """Unencoded frame and source metadata received from a CARLA sensor."""
+
+    raw_data: bytes
+    frame_id: int
+    timestamp: float
+    width: int
+    height: int
 
 
 class CarlaBridge:
@@ -30,6 +44,14 @@ class CarlaBridge:
         self.world = self.client.get_world()
 
         self.vehicle = None
+        self._front_left_door_actor = None
+        self._front_left_door_commanded_open_state: bool | None = None
+        self._last_front_left_door_action = {
+            "door": "FL", "action": "not_attempted", "supported": None,
+            "succeeded": None, "type_id": None,
+            "commanded_open_state": None, "native_call_attempted": False,
+            "already_in_requested_state": False,
+        }
 
         # CARLA Traffic Manager controls autonomous patrol mode.
         # Use a dedicated port so it does not collide with FastAPI on 8000.
@@ -42,6 +64,8 @@ class CarlaBridge:
         self.camera = None
         self.camera_frame: bytes | None = None
         self.camera_jpeg: bytes | None = None
+        self.camera_frame_id: int | None = None
+        self.camera_timestamp: float | None = None
         self.camera_width = 320
         self.camera_height = 180
         self.camera_view = "front"
@@ -59,7 +83,7 @@ class CarlaBridge:
 
     def spawn_vehicle(
         self,
-        blueprint_id: str = "vehicle.tesla.model3",
+        blueprint_id: str = DEFAULT_VEHICLE_BLUEPRINT,
         spawn_index: int = 0,
     ):
         if self.vehicle is not None:
@@ -74,6 +98,14 @@ class CarlaBridge:
         spawn_index = max(0, min(int(spawn_index), len(spawn_points) - 1))
         spawn_point = spawn_points[spawn_index]
         self.vehicle = self.world.spawn_actor(vehicle_bp, spawn_point)
+        self._sync_front_left_door_actor()
+        self._last_front_left_door_action = {
+            "door": "FL", "action": "not_attempted",
+            "supported": self._front_left_door_supported(vehicle_bp),
+            "succeeded": None, "type_id": self.vehicle.type_id,
+            "commanded_open_state": None, "native_call_attempted": False,
+            "already_in_requested_state": False,
+        }
         self._previous_speed_mps = 0.0
         self._previous_state_time = time.monotonic()
         self._spectator_initialized = False
@@ -84,6 +116,133 @@ class CarlaBridge:
             flush=True,
         )
         return self.vehicle
+
+    @staticmethod
+    def _front_left_door_supported(vehicle_blueprint) -> bool | None:
+        """Return the CARLA asset's declared dynamic-door capability."""
+        try:
+            if not vehicle_blueprint.has_attribute("has_dynamic_doors"):
+                return None
+            return bool(vehicle_blueprint.get_attribute("has_dynamic_doors").as_bool())
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            return None
+
+    def _sync_front_left_door_actor(self) -> None:
+        """Forget commanded state when the spawned CARLA actor changes."""
+        if self._front_left_door_actor is self.vehicle:
+            return
+        self._front_left_door_actor = self.vehicle
+        self._front_left_door_commanded_open_state = None
+        self._last_front_left_door_action = {
+            "door": "FL", "action": "not_attempted", "supported": None,
+            "succeeded": None,
+            "type_id": str(self.vehicle.type_id) if self.vehicle is not None else None,
+            "commanded_open_state": None, "native_call_attempted": False,
+            "already_in_requested_state": False,
+        }
+
+    def set_front_left_door(self, opened: bool) -> dict:
+        """Request native FL door animation when this asset declares support."""
+        opened = bool(opened)
+        self._sync_front_left_door_actor()
+        action = "open" if opened else "close"
+        if self.vehicle is None:
+            result = {
+                "door": "FL", "action": action, "supported": False,
+                "succeeded": False, "type_id": None,
+                "commanded_open_state": None, "native_call_attempted": False,
+                "already_in_requested_state": False,
+                "reason": "No CARLA vehicle is spawned.",
+            }
+        else:
+            type_id = str(self.vehicle.type_id)
+            blueprint = self.world.get_blueprint_library().find(type_id)
+            supported = self._front_left_door_supported(blueprint)
+            if supported is False:
+                result = {
+                    "door": "FL", "action": "unsupported", "supported": False,
+                    "succeeded": False, "type_id": type_id,
+                    "commanded_open_state": self._front_left_door_commanded_open_state,
+                    "native_call_attempted": False,
+                    "already_in_requested_state": False,
+                    "reason": "Vehicle blueprint declares has_dynamic_doors=False.",
+                }
+            elif supported is None:
+                result = {
+                    "door": "FL", "action": "unsupported", "supported": None,
+                    "succeeded": False, "type_id": type_id,
+                    "commanded_open_state": self._front_left_door_commanded_open_state,
+                    "native_call_attempted": False,
+                    "already_in_requested_state": False,
+                    "reason": "Vehicle blueprint does not declare door animation support.",
+                }
+            elif self._front_left_door_commanded_open_state is opened:
+                result = {
+                    "door": "FL", "action": action, "supported": True,
+                    "succeeded": True, "type_id": type_id,
+                    "commanded_open_state": self._front_left_door_commanded_open_state,
+                    "native_call_attempted": False,
+                    "already_in_requested_state": True,
+                    "reason": "Requested state was already successfully commanded; native call skipped.",
+                }
+            else:
+                try:
+                    if opened:
+                        self.vehicle.open_door(carla.VehicleDoor.FL)
+                    else:
+                        self.vehicle.close_door(carla.VehicleDoor.FL)
+                    result = {
+                        "door": "FL", "action": action, "supported": True,
+                        "succeeded": True, "type_id": type_id,
+                        "commanded_open_state": bool(opened),
+                        "native_call_attempted": True,
+                        "already_in_requested_state": False,
+                        "reason": "CARLA native door command returned without error.",
+                    }
+                    self._front_left_door_commanded_open_state = bool(opened)
+                except Exception as exc:
+                    result = {
+                        "door": "FL", "action": action, "supported": True,
+                        "succeeded": False, "type_id": type_id,
+                        "commanded_open_state": self._front_left_door_commanded_open_state,
+                        "native_call_attempted": True,
+                        "already_in_requested_state": False,
+                        "reason": f"CARLA native door command failed: {exc}",
+                    }
+        self._last_front_left_door_action = result
+        return dict(result)
+
+    def get_front_left_door_status(self) -> dict:
+        """Report support, commanded state and action; physical readback is unavailable."""
+        self._sync_front_left_door_actor()
+        if self.vehicle is None:
+            support, type_id = None, None
+        else:
+            type_id = str(self.vehicle.type_id)
+            blueprint = self.world.get_blueprint_library().find(type_id)
+            support = self._front_left_door_supported(blueprint)
+        return {
+            "door": "FL", "type_id": type_id, "supported": support,
+            "last_action": dict(self._last_front_left_door_action),
+            "commanded_open_state": self._front_left_door_commanded_open_state,
+            "open_state": None,
+            "physical_readback_available": False,
+        }
+
+    def get_vehicle_status(self) -> dict:
+        """Return the actual spawned actor identity and declared door support."""
+        if self.vehicle is None:
+            return {
+                "spawned": False, "actor_id": None, "type_id": None,
+                "door_animation_supported": None,
+            }
+        door_status = self.get_front_left_door_status()
+        return {
+            "spawned": True,
+            "actor_id": self.vehicle.id,
+            "type_id": str(self.vehicle.type_id),
+            "door_animation_supported": door_status["supported"],
+        }
 
     def set_autopilot(
         self,
@@ -157,32 +316,19 @@ class CarlaBridge:
         )
         return self.get_autonomy_status()
 
-    def set_patrol_target_speed(self, target_speed_kmh: float) -> None:
-        """Adjust the active Traffic Manager target without taking ownership."""
-        if self.vehicle is None:
-            raise RuntimeError("No vehicle spawned yet.")
-        if not self.autopilot_enabled or self.traffic_manager is None:
-            raise RuntimeError("Traffic Manager patrol is not active.")
-        target_speed_kmh = max(5.0, min(60.0, float(target_speed_kmh)))
-        self.traffic_manager.set_desired_speed(self.vehicle, target_speed_kmh)
-        self.patrol_speed_kmh = target_speed_kmh
-
     def stop_autonomous_patrol(self) -> None:
         self.set_autopilot(False)
 
     def emergency_stop(self) -> None:
-        """Leave autopilot and request a controlled full brake.
-
-        CARLA's physics engine must decelerate the vehicle.  Overwriting
-        velocity here creates discontinuities that can launch or destabilize
-        the vehicle, especially when called while Traffic Manager is active.
-        """
+        """Immediately leave autopilot and apply a full brake to the EV."""
         if self.vehicle is None:
             return
         self.set_autopilot(False)
         self.vehicle.apply_control(
             carla.VehicleControl(throttle=0.0, brake=1.0, steer=0.0)
         )
+        self.vehicle.set_target_velocity(carla.Vector3D())
+        self.vehicle.set_target_angular_velocity(carla.Vector3D())
 
     def get_autonomy_status(self) -> dict:
         next_action = None
@@ -333,14 +479,19 @@ class CarlaBridge:
 
     def attach_rgb_camera(
         self,
-        width: int = 640,
-        height: int = 360,
+        width: int = 320,
+        height: int = 180,
         fov: float = 90.0,
+        view: str = "front",
+        sensor_tick: float = 0.20,
     ):
         if self.vehicle is None:
             raise RuntimeError("No vehicle spawned yet.")
 
         self._destroy_camera()
+        view = view.strip().lower()
+        if view not in {"front", "rear"}:
+            raise ValueError("Camera view must be front or rear.")
         self.camera_width = int(width)
         self.camera_height = int(height)
 
@@ -348,16 +499,16 @@ class CarlaBridge:
         camera_bp.set_attribute("image_size_x", str(width))
         camera_bp.set_attribute("image_size_y", str(height))
         camera_bp.set_attribute("fov", str(fov))
-        camera_bp.set_attribute("sensor_tick", "0.20")
+        camera_bp.set_attribute("sensor_tick", str(float(sensor_tick)))
 
         self.camera = self.world.spawn_actor(
             camera_bp,
-            self._get_camera_transform("front"),
+            self._get_camera_transform(view),
             attach_to=self.vehicle,
         )
         self.camera.listen(self._camera_callback)
-        self.camera_view = "front"
-        print("[CarlaBridge] RGB camera attached.", flush=True)
+        self.camera_view = view
+        print(f"[CarlaBridge] {view.title()} RGB camera attached.", flush=True)
         return self.camera
 
     def _get_camera_transform(self, view: str):
@@ -385,32 +536,43 @@ class CarlaBridge:
 
     def _camera_callback(self, image) -> None:
         raw = bytes(image.raw_data)
-        try:
-            pil_image = Image.frombytes(
-                "RGBA",
-                (image.width, image.height),
-                raw,
-                "raw",
-                "BGRA",
-            ).convert("RGB")
-            output = BytesIO()
-            pil_image.save(output, format="JPEG", quality=55)
-            jpeg = output.getvalue()
-        except Exception:
-            jpeg = None
-
         with self._camera_lock:
             self.camera_frame = raw
-            if jpeg:
-                self.camera_jpeg = jpeg
+            self.camera_jpeg = None
+            self.camera_frame_id = int(getattr(image, "frame", 0))
+            self.camera_timestamp = float(getattr(image, "timestamp", time.time()))
+            self.camera_width = int(image.width)
+            self.camera_height = int(image.height)
+
+    def get_camera_capture(self) -> CameraCapture | None:
+        with self._camera_lock:
+            if self.camera_frame is None or self.camera_frame_id is None:
+                return None
+            return CameraCapture(
+                raw_data=bytes(self.camera_frame),
+                frame_id=self.camera_frame_id,
+                timestamp=float(self.camera_timestamp or 0.0),
+                width=self.camera_width,
+                height=self.camera_height,
+            )
 
     def get_camera_frame(self) -> bytes | None:
         with self._camera_lock:
             return self.camera_frame
 
     def get_camera_jpeg(self) -> bytes | None:
-        with self._camera_lock:
-            return self.camera_jpeg
+        capture = self.get_camera_capture()
+        if capture is None:
+            return None
+        try:
+            output = BytesIO()
+            Image.frombytes(
+                "RGBA", (capture.width, capture.height), capture.raw_data,
+                "raw", "BGRA",
+            ).convert("RGB").save(output, format="JPEG", quality=55)
+            return output.getvalue()
+        except Exception:
+            return None
 
     # =========================================================
     # RESET / CLEANUP
@@ -436,20 +598,21 @@ class CarlaBridge:
         self._spectator_last_time = None
 
     def _destroy_camera(self) -> None:
-        if self.camera is None:
-            return
-        try:
-            self.camera.stop()
-        except Exception:
-            pass
-        try:
-            self.camera.destroy()
-        except Exception:
-            pass
+        if self.camera is not None:
+            try:
+                self.camera.stop()
+            except Exception:
+                pass
+            try:
+                self.camera.destroy()
+            except Exception:
+                pass
         self.camera = None
         with self._camera_lock:
             self.camera_frame = None
             self.camera_jpeg = None
+            self.camera_frame_id = None
+            self.camera_timestamp = None
 
     def cleanup(self) -> None:
         self._destroy_camera()
@@ -465,6 +628,7 @@ class CarlaBridge:
                 pass
             self.vehicle = None
             print("[CarlaBridge] Vehicle destroyed, cleaned up.", flush=True)
+        self._sync_front_left_door_actor()
 
     def __str__(self) -> str:
         return "CarlaBridge [No Vehicle]" if self.vehicle is None else f"CarlaBridge [{self.vehicle.type_id}]"

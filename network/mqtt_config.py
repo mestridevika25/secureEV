@@ -20,6 +20,7 @@ BMS_CONTROL = f"{TOPIC_PREFIX}/bms/control"
 
 BCM_TELEMETRY = f"{TOPIC_PREFIX}/bcm/telemetry"
 BCM_CONTROL = f"{TOPIC_PREFIX}/bcm/control"
+BCM_COMMAND = f"{TOPIC_PREFIX}/bcm/command"
 
 MCU_TELEMETRY = f"{TOPIC_PREFIX}/mcu/telemetry"
 MCU_CONTROL = f"{TOPIC_PREFIX}/mcu/control"
