@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$CarlaHome = if ($env:SECUREEV_CARLA_HOME) { $env:SECUREEV_CARLA_HOME } else { 'C:\SecureEV\CARLA' }
+$CarlaHome = if ($env:SECUREEV_CARLA_HOME) { $env:SECUREEV_CARLA_HOME } elseif (Test-Path 'C:\Carla\WindowsNoEditor\CarlaUE4.exe') { 'C:\Carla\WindowsNoEditor' } else { 'C:\SecureEV\CARLA' }
 $CarlaExe = Join-Path $CarlaHome 'CarlaUE4.exe'
-$PythonExe = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+$PythonExe = if (Test-Path (Join-Path $ProjectRoot 'venv_carla915\Scripts\python.exe')) { Join-Path $ProjectRoot 'venv_carla915\Scripts\python.exe' } else { Join-Path $ProjectRoot '.venv\Scripts\python.exe' }
 $FrontendRoot = Join-Path $ProjectRoot 'frontend'
 $env:SECUREEV_ENABLE_CAMERA = if ($env:SECUREEV_ENABLE_CAMERA) { $env:SECUREEV_ENABLE_CAMERA } else { '0' }
 
@@ -19,6 +19,24 @@ function Wait-Port([int]$Port, [int]$TimeoutSeconds = 60) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         if (Test-Port $Port) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
+function Test-FrontendRoot {
+    try {
+        $response = Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -TimeoutSec 2 -UseBasicParsing
+        return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+    } catch {
+        return $false
+    }
+}
+
+function Wait-FrontendRoot([int]$TimeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-FrontendRoot) { return $true }
         Start-Sleep -Milliseconds 500
     }
     return $false
@@ -119,7 +137,7 @@ if (-not (Test-CarlaApi)) {
     Write-Host 'Or run: scripts\start_carla.bat' -ForegroundColor Cyan
     throw 'CARLA Python RPC API is not ready on localhost:2000.'
 }
-Write-Host 'CARLA 0.9.16 API: OK' -ForegroundColor Green
+Write-Host 'CARLA API: OK' -ForegroundColor Green
 
 # 3. FastAPI
 if (-not (Test-Port 8000)) {
@@ -149,7 +167,7 @@ if (-not $status.running) {
 Write-Host 'SecureEV runtime: OK' -ForegroundColor Green
 
 # 5. Frontend
-if (-not (Test-Port 5173)) {
+if (-not (Test-FrontendRoot)) {
     if (-not (Test-Path $FrontendRoot)) { throw "Frontend directory not found: $FrontendRoot" }
     if (-not (Test-Path (Join-Path $FrontendRoot 'node_modules'))) {
         Write-Host 'Installing frontend dependencies...'
@@ -157,11 +175,13 @@ if (-not (Test-Port 5173)) {
         try { npm install } finally { Pop-Location }
     }
     Write-Host 'Starting React/Vite dashboard...'
-    Start-Process powershell.exe `
+    $ViteCli = Join-Path $FrontendRoot 'node_modules\vite\bin\vite.js'
+    if (-not (Test-Path $ViteCli)) { throw "Vite CLI not found at $ViteCli" }
+    Start-Process -FilePath 'node.exe' `
         -WorkingDirectory $FrontendRoot `
-        -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-Command','npm run dev'
+        -ArgumentList @($ViteCli, '--host=127.0.0.1', '--port=5173', '--strictPort')
 }
-if (-not (Wait-Port 5173 30)) { throw 'Vite dashboard did not become available on port 5173.' }
+if (-not (Wait-FrontendRoot 30)) { throw 'Vite dashboard root did not return a successful HTTP response on 127.0.0.1:5173.' }
 
 Write-Host ''
 Write-Host 'SecureEV is ready.' -ForegroundColor Green

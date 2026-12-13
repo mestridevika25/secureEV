@@ -119,7 +119,10 @@ def test_gps_spoof_triggers_existing_blue_team_response_path():
     assert runtime.runtime_response.status()["detected_findings"] == 1
     actions = [event["action"] for event in events if event.get("type") == "response_action"]
     assert actions == ["isolate_ecu", "mark_untrusted", "emergency_brake"]
-    assert emergency_brakes == [True, "CARLA safe stop"]
+    # The active runtime latches the safe stop here; the simulation loop
+    # applies it to CARLA on its next iteration.
+    assert emergency_brakes == [True]
+    assert runtime._safe_stop_latched is True
 
 
 def test_charging_subscriber_applies_session_to_authoritative_controller():

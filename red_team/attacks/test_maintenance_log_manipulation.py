@@ -150,3 +150,4 @@ def test_audit_adapter_failure_is_not_reported_as_completed():
     assert result.status == "failed"
     assert result.details["audit_persisted"] is False
     assert result.details["audit_event"]["timestamp"]
+

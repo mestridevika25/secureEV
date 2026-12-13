@@ -209,3 +209,30 @@ class AttackExecutionManager:
     def history(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(item) for item in list(self._executions.values())[-limit:][::-1]]
+
+    def restore_history(self, records: list[dict[str, Any]]) -> None:
+        """Restore terminal executions from persisted audit records.
+
+        Incomplete records are deliberately ignored: after a process restart
+        there is no worker left to finish them, so presenting them as running
+        would be misleading.
+        """
+        terminal_statuses = {"completed", "failed"}
+        with self._lock:
+            for saved in records:
+                record = dict(saved)
+                if record.get("status") not in terminal_statuses:
+                    continue
+                execution_id = record.get("execution_id")
+                attack_id = record.get("attack_id")
+                attack = ATTACK_REGISTRY.get(str(attack_id))
+                if not execution_id or attack is None:
+                    continue
+                record.setdefault("name", attack.display_name)
+                record.setdefault("target", attack.target)
+                record.setdefault("description", attack.description)
+                record.setdefault("parameters", {})
+                record.setdefault("result", None)
+                record.setdefault("error", None)
+                self._executions[str(execution_id)] = record
+            self._active = None

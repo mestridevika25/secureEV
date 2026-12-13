@@ -81,6 +81,19 @@ class RecoveryRecord(Base):
     details: Mapped[dict[str, Any]] = mapped_column(JSON)
 
 
+class MaintenanceLogRecord(Base):
+    """Tamper-evident simulated maintenance log entries."""
+
+    __tablename__ = "maintenance_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entry_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    recorded_at: Mapped[str] = mapped_column(String(40))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    previous_hash: Mapped[str] = mapped_column(String(64))
+    record_hash: Mapped[str] = mapped_column(String(64), index=True)
+
+
 class MaintenanceRecord(Base):
     """Locally simulated vehicle service history."""
 
@@ -97,7 +110,7 @@ class MaintenanceRecord(Base):
 
 
 class MaintenanceAuditRecord(Base):
-    """Local database audit events; this table is not a blockchain or ledger."""
+    """Local database audit events for maintenance mutations."""
 
     __tablename__ = "maintenance_audit_events"
 

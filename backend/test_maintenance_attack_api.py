@@ -77,3 +77,4 @@ def test_maintenance_attack_catalogue_launch_status_history_and_unknown_id(monke
             main.AttackExecutionRequest(parameters={"operation": "erase_all"}),
         )
     assert exc.value.status_code == 422
+

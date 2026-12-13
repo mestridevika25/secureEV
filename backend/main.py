@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import copy
 import io
 import threading
 import time
@@ -21,10 +22,12 @@ from backend.runtime import SecureEVRuntime
 from red_team.attack_manager import AttackExecutionManager
 from red_team.maintenance_audit import DatabaseMaintenanceAuditAdapter
 from red_team.maintenance_service import MaintenanceLogService
+from red_team.data_integrity_attacks import maintenance_log_manipulation
 from database.db import SessionLocal, init_db
 from database.models import (
     AttackRecord,
     MaintenanceAuditRecord,
+    MaintenanceLogRecord,
     MaintenanceRecord,
     RecoveryRecord,
     ResponseRecord,
@@ -33,6 +36,18 @@ from database.models import (
 )
 
 VEHICLE_ID = "SEV-001"
+UNPROTECTED_ATTACK_EFFECTS = {
+    "gps_spoofing": "False GPS data could be accepted as trusted position telemetry.",
+    "speed_spoofing": "False speed data could be trusted by downstream vehicle logic or displays.",
+    "battery_soc_spoofing": "False battery state-of-charge data could be trusted by downstream consumers.",
+    "unauthorized_acceleration": "An unauthorized acceleration command could reach downstream VCU control checks.",
+    "out_of_range_control": "An out-of-range control command could reach downstream VCU control checks.",
+    "unauthorized_command": "An unauthorized command could reach downstream VCU command handling.",
+    "replay_control": "A previously observed control message could be accepted if replay checks were absent.",
+    "cloud_update_attack": "A tampered cloud firmware package could be installed without signature verification.",
+    "ecu_update_attack": "A forged ECU firmware package could be installed without signature verification.",
+    "maintenance_log_manipulation": "Modified maintenance data could remain in the database without a tamper alert.",
+}
 
 
 class ControlRequest(BaseModel):
@@ -66,6 +81,7 @@ class SecureEVService:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.runtime = SecureEVRuntime(event_callback=self.handle_runtime_event)
+        self.integrity_checker = self.runtime.integrity_checker
         self.attack_manager = AttackExecutionManager(
             event_callback=self.handle_runtime_event,
             attack_dependencies={
@@ -109,6 +125,18 @@ class SecureEVService:
                 }
                 for row in reversed(attacks)
             ]
+            persisted_executions = []
+            for row in reversed(attacks):
+                details = row.details if isinstance(row.details, dict) else {}
+                if details.get("execution_id"):
+                    execution = dict(details)
+                    execution.setdefault("attack_id", row.name)
+                    execution.setdefault("status", row.status)
+                    if execution.get("finished_at") is None and details.get("timestamp") is not None:
+                        execution["finished_at"] = details["timestamp"]
+                    persisted_executions.append(execution)
+            self.attack_manager.restore_history(persisted_executions)
+            self.attack_executions = self.attack_manager.history(limit=50)
             self.response_history = [
                 {
                     "id": row.id,
@@ -177,8 +205,12 @@ class SecureEVService:
                     "description": execution.get("description"),
                     "status": execution.get("status"),
                     "execution_id": execution.get("execution_id"),
+                    "attack_id": execution.get("attack_id"),
+                    "parameters": execution.get("parameters"),
                     "result": execution.get("result"),
                     "error": execution.get("error"),
+                    "started_at": execution.get("started_at"),
+                    "finished_at": execution.get("finished_at"),
                     "timestamp": execution.get("finished_at"),
                 })
             return
@@ -207,7 +239,36 @@ class SecureEVService:
             self._persist_security_event(event)
             return
 
+        # Keep the active branch's telemetry quarantine and integrity response
+        # reporting while routing attack executions through the recovered API.
+        if event_type == "telemetry_quarantined":
+            item = {**event, "type": "security_event", "severity": "HIGH"}
+            self._append(self.security_events, item)
+            self._persist_security_event(item)
+            return
+
+        if event_type == "integrity_finding" and event.get("detected"):
+            self._append(self.alerts, event)
+            self._append(self.security_events, event)
+            self._persist_security_event(event)
+            response = {
+                "type": "response_action",
+                "timestamp": event.get("timestamp", time.time()),
+                "action": str(event.get("action", "integrity_rejected")),
+                "ecu": str(event.get("ecu") or ("DB" if "maintenance" in str(event.get("event_type")) else "OTA")),
+                "attack_type": str(event.get("attack_type", "integrity_violation")),
+                "severity": str(event.get("severity", "HIGH")),
+                "executed": True,
+                "reason": str(event.get("reason", "Integrity policy rejected the change.")),
+            }
+            self._append(self.response_history, response)
+            self._persist_response(response)
+            return
+
         if event_type == "response_action":
+            if event.get("action") in {"isolate_ecu", "mark_untrusted"}:
+                with self._lock:
+                    self.current_telemetry.pop(str(event.get("ecu", "")).upper(), None)
             self._append(self.response_history, event)
             self._persist_response(event)
             return
@@ -262,6 +323,78 @@ class SecureEVService:
                 )
             )
             db.commit()
+
+    @staticmethod
+    def add_attack_comparison(result: dict[str, Any]) -> dict[str, Any]:
+        detected = bool(result.get("detected"))
+        defended = bool(result.get("defended"))
+        published = bool(result.get("published"))
+        status = (
+            "FAILED" if not published else "BLOCKED_OR_MITIGATED" if defended
+            else "DETECTED_MITIGATION_UNCONFIRMED" if detected else "OUTCOME_UNCONFIRMED"
+        )
+        result["comparison"] = {
+            "protected": {
+                "status": status, "detected": detected, "defended": defended,
+                "evidence": str(result.get("defense_reason") or result.get("reason") or "No confirmed detection or mitigation was returned."),
+            },
+            "without_defense": {
+                "status": "COUNTERFACTUAL_NOT_RUN",
+                "expected_effect": UNPROTECTED_ATTACK_EFFECTS.get(
+                    str(result.get("name", "")),
+                    "The attack may pass without its corresponding defense; downstream impact is not simulated.",
+                ),
+            },
+            "note": (
+                "Only the protected attack was run. The no-defense result is a "
+                "scenario-based counterfactual; protections were not disabled."
+            ),
+        }
+        return result
+
+    def launch_attack(self, name: str) -> dict[str, Any]:
+        if name != "maintenance_log_manipulation":
+            return self.add_attack_comparison(self.runtime.launch_attack(name))
+        with SessionLocal() as db:
+            rows = list(db.scalars(select(MaintenanceLogRecord).order_by(MaintenanceLogRecord.id)))
+            if not rows:
+                entry = self.integrity_checker.create_log_entry(
+                    entry_id="maintenance-baseline",
+                    recorded_at=datetime.now(timezone.utc).isoformat(),
+                    data={"inspection": "passed", "source": "service"},
+                    previous_hash="0" * 64,
+                )
+                db.add(MaintenanceLogRecord(**entry))
+                db.commit()
+                rows = list(db.scalars(select(MaintenanceLogRecord).order_by(MaintenanceLogRecord.id)))
+            records = [
+                {"entry_id": row.entry_id, "recorded_at": row.recorded_at,
+                 "data": dict(row.data), "previous_hash": row.previous_hash,
+                 "record_hash": row.record_hash}
+                for row in rows
+            ]
+            tampered = copy.deepcopy(records[-1])
+            details = maintenance_log_manipulation(tampered)
+            chain_valid = self.integrity_checker.verify_log_chain(records)
+            candidate = list(records)
+            candidate[-1] = tampered
+            tampered_valid = self.integrity_checker.verify_log_chain(candidate)
+        detected = chain_valid and not tampered_valid
+        event = {
+            "type": "integrity_finding", "event_type": "maintenance_log_integrity",
+            "attack_type": name, "severity": "HIGH", "detected": detected,
+            "action": "tampering_detected" if detected else "no_tampering_detected",
+            "reason": "Maintenance log hash chain verification failed." if detected else "Maintenance log chain verified.",
+            "timestamp": time.time(), **details, "record_preserved": True,
+            "tampered_chain_valid": tampered_valid,
+        }
+        self.handle_runtime_event(event)
+        return self.add_attack_comparison({
+            "name": name, "topic": "database/maintenance_logs", "ecu": "DB",
+            "description": details["description"], "published": True,
+            "detected": detected, "defended": detected, "reason": event["reason"],
+            "timestamp": event["timestamp"],
+        })
 
     def _persist_telemetry(self, item: dict[str, Any]) -> None:
         with SessionLocal() as db:
@@ -432,6 +565,23 @@ def security_alerts(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[s
 @app.get("/security/status")
 def security_status() -> dict[str, Any]:
     return {"risk": service._risk_status(), "runtime": service.runtime.get_runtime_status()}
+
+
+@app.get("/security/integrity")
+def security_integrity() -> dict[str, Any]:
+    with SessionLocal() as db:
+        records = list(db.scalars(select(MaintenanceLogRecord).order_by(MaintenanceLogRecord.id)))
+    chain = [
+        {"entry_id": row.entry_id, "recorded_at": row.recorded_at, "data": row.data,
+         "previous_hash": row.previous_hash, "record_hash": row.record_hash}
+        for row in records
+    ]
+    status = service.runtime.get_runtime_status()
+    return {
+        "firmware_signature_configured": service.integrity_checker.firmware_verification_configured,
+        "maintenance_log_chain_valid": service.integrity_checker.verify_log_chain(chain) if chain else None,
+        "untrusted_ecus": status.get("integrity", {}).get("untrusted_ecus", []),
+    }
 
 
 @app.get("/attacks")
