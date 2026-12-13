@@ -125,6 +125,18 @@ class SecureEVService:
                 }
                 for row in reversed(attacks)
             ]
+            persisted_executions = []
+            for row in reversed(attacks):
+                details = row.details if isinstance(row.details, dict) else {}
+                if details.get("execution_id"):
+                    execution = dict(details)
+                    execution.setdefault("attack_id", row.name)
+                    execution.setdefault("status", row.status)
+                    if execution.get("finished_at") is None and details.get("timestamp") is not None:
+                        execution["finished_at"] = details["timestamp"]
+                    persisted_executions.append(execution)
+            self.attack_manager.restore_history(persisted_executions)
+            self.attack_executions = self.attack_manager.history(limit=50)
             self.response_history = [
                 {
                     "id": row.id,
@@ -193,8 +205,12 @@ class SecureEVService:
                     "description": execution.get("description"),
                     "status": execution.get("status"),
                     "execution_id": execution.get("execution_id"),
+                    "attack_id": execution.get("attack_id"),
+                    "parameters": execution.get("parameters"),
                     "result": execution.get("result"),
                     "error": execution.get("error"),
+                    "started_at": execution.get("started_at"),
+                    "finished_at": execution.get("finished_at"),
                     "timestamp": execution.get("finished_at"),
                 })
             return

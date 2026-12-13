@@ -67,7 +67,7 @@ CARLA 0.9.16
 
 Unreal Engine based vehicle simulation
 
-Tesla Model 3 test vehicle
+Dodge Charger 2020 test vehicle (configured CARLA blueprint: `vehicle.dodge.charger_2020`)
 
 Town10HD environment
 
@@ -115,11 +115,11 @@ FastAPI
 
 WebSocket
 
-PostgreSQL / SQLAlchemy
+SQLite / SQLAlchemy
 
 React
 
-Three.js / React Three Fiber
+React / Vite
 
 Current Project Structure
 
@@ -615,7 +615,7 @@ Phase 2.5 — Interactive Manual Driving
 
 Status: PASSED
 
-The Tesla Model 3 can be manually driven using the Pygame development cockpit.
+The configured Dodge Charger 2020 can be manually driven using the Pygame development cockpit.
 
 Phase 3 — Vehicle Subsystems
 
@@ -639,7 +639,7 @@ Phase 4C — Live VCU → MQTT
 
 Status: PASSED
 
-Live VCU telemetry was published from the moving simulated Tesla.
+Live VCU telemetry was published from the moving simulated Dodge Charger 2020.
 
 Phase 4D — Multi-ECU MQTT
 
@@ -810,9 +810,11 @@ Emergency brakes : 1
 
 Phase 9 — Recovery
 
-Status: NEXT
+Status: IMPLEMENTED (recovery API and safe-state reset)
 
-Planned recovery behavior includes:
+The recovery endpoint restores the simulated vehicle to a safe baseline and resumes patrol where applicable. Full recovery-loop evaluation remains part of the final security evaluation.
+
+Recovery state flow:
 
 ATTACKED
   ↓
@@ -824,7 +826,7 @@ TRUST_RESTORED
   ↓
 RECOVERED
 
-The system will verify that affected ECUs and trusted telemetry can return to safe operation after an attack has been contained.
+The remaining work is to measure and document that affected ECUs and trusted telemetry return to safe operation after containment.
 
 Phase 10 — Security Evaluation
 
@@ -852,23 +854,23 @@ residual risk
 
 Phase 11 — FastAPI Backend
 
-Status: PLANNED
+Status: IMPLEMENTED
 
-The backend will expose live SecureEV state and security events to the dashboard.
+The backend exposes live SecureEV state and security events to the dashboard.
 
 Phase 12 — Database
 
-Status: PLANNED
+Status: IMPLEMENTED (SQLite / SQLAlchemy)
 
-Security alerts, attack history, telemetry records, recovery events, and evaluation metrics will be stored for analysis.
+SQLite/SQLAlchemy stores security alerts, attack history, telemetry records, recovery events, and related history for analysis. Final evaluation metrics remain to be collected.
 
 Phase 13 — React Dashboard
 
-Status: PLANNED
+Status: IMPLEMENTED (React / Vite dashboard; camera is disabled by default)
 
-The dashboard will provide:
+The dashboard provides:
 
-live vehicle/camera view
+live vehicle view (camera remains opt-in)
 
 speed and battery status
 
@@ -894,15 +896,15 @@ risk analytics
 
 Phase 14 — Final Security Evaluation
 
-Status: PLANNED
+Status: INCOMPLETE
 
-The complete attack → detect → verify → mitigate → recover loop will be measured and documented.
+The complete attack → detect → verify → mitigate → recover loop, benchmark scenarios, timing, false-positive rate, and availability metrics still need to be measured and documented.
 
 Phase 15 — Final Demonstration
 
-Status: PLANNED
+Status: INCOMPLETE
 
-The final demonstration will combine CARLA, SecureEV core services, MQTT, Red Team attacks, Blue Team defense, Pygame development cockpit, and the final dashboard.
+The final integrated demonstration, packaging, and recorded evidence remain to be completed. It is planned to combine CARLA, SecureEV core services, MQTT, Red Team attacks, Blue Team defense, Pygame development cockpit, and the dashboard.
 
 Integrated Demo Plan
 
@@ -930,7 +932,7 @@ Dashboard + Logs + Metrics
 
 Example demonstration scenario:
 
-1. Drive Tesla in CARLA/Pygame.
+1. Drive the Dodge Charger 2020 in CARLA/Pygame.
 2. Establish normal telemetry.
 3. Launch a controlled control or telemetry attack.
 4. Show the malicious network behavior.
@@ -950,7 +952,7 @@ Very sharp calculated acceleration values can occur around hard stops because of
 
 Camera transport
 
-The Pygame/CARLA camera is treated separately from the MQTT telemetry/control network. Raw RGB video should not be pushed through MQTT for the final architecture.
+The CARLA camera is disabled by default (`SECUREEV_ENABLE_CAMERA=1` opts in). Camera video is separate from MQTT telemetry/control. The rear-camera attack is deferred and is not part of the default dashboard demonstration. Raw RGB video should not be pushed through MQTT for the final architecture.
 
 MQTT threading
 
@@ -959,6 +961,8 @@ Paho MQTT callbacks should not call CARLA directly. Validated commands are queue
 Security scope
 
 SecureEV is a controlled academic cybersecurity testbed. It demonstrates defensive architecture and measurable attack scenarios rather than claiming production automotive certification or complete in-vehicle security compliance.
+
+The ECUs, MQTT vehicle network, cloud update source, firmware delivery, and vehicle behavior are simulated or local testbed components. SecureEV is not connected to production vehicle ECUs, an automaker cloud, or real vehicle infrastructure.
 
 Development Philosophy
 
@@ -999,7 +1003,7 @@ Phase 9    ✅ Recovery API / safe-state reset
 Phase 10   🔄 Security Evaluation (operational counts; benchmark timing pending)
 Phase 11   ✅ FastAPI Backend
 Phase 12   ✅ SQLite Database + SQLAlchemy Models
-Phase 13   ✅ React Dashboard + WebSocket + live CARLA camera
+Phase 13   ✅ React Dashboard + WebSocket (CARLA camera opt-in; rear-camera attack deferred)
 Phase 14   ⏳ Final Security Evaluation / benchmark scenarios
 Phase 15   ⏳ Final Demo / packaging
 
@@ -1028,7 +1032,7 @@ Implemented application features:
 - Security alerts, attacks, responses and recovery history
 - Current-session risk state
 - Recovery endpoint that resets the simulated vehicle to a safe baseline
-- Live CARLA RGB camera feed through a browser-compatible MJPEG endpoint
+- Opt-in CARLA RGB camera feed through a browser-compatible MJPEG endpoint; camera disabled by default and rear-camera attack deferred
 - JSON and CSV report export
 - Dashboard attack console for the existing controlled attack scenarios
 - Smooth third-person CARLA spectator following the SecureEV vehicle
@@ -1051,7 +1055,7 @@ The application layer does not claim production-grade authentication, cryptograp
 
 ## Person 2 Application Layer Startup
 
-The completed application layer provides FastAPI REST endpoints, a live WebSocket endpoint, SQLite/SQLAlchemy persistence, CARLA camera streaming, and a React/Vite dashboard.
+The implemented application layer provides FastAPI REST endpoints, a live WebSocket endpoint, SQLite/SQLAlchemy persistence, an opt-in CARLA camera stream, and a React/Vite dashboard. The camera is disabled by default, and the rear-camera attack remains deferred.
 
 On Windows, create the project-local Python 3.10 environment and install requirements once. Then use `scripts\\start_all.bat` for normal startup. If CARLA was not already running, the launcher starts it directly from the configured `C:\\SecureEV\\CARLA` installation and verifies the actual CARLA Python RPC API before starting FastAPI.
 
@@ -1062,7 +1066,7 @@ Use `scripts\\start_all.bat` after first-time Python/frontend setup. The launche
 
 ## Autonomous patrol mode
 
-The live application starts the SecureEV vehicle in an autonomous city-patrol mode by default. CARLA Traffic Manager controls the Tesla on the road network and provides dynamic urban path selection, traffic-aware following and lane behaviour. FastAPI exposes explicit autonomous/manual mode controls. During autonomous operation, confirmed HIGH/CRITICAL telemetry integrity findings cause a safe stop; the recovery endpoint restores the vehicle and resumes patrol.
+The live application starts the SecureEV vehicle in an autonomous city-patrol mode by default. CARLA Traffic Manager controls the Dodge Charger 2020 on the road network and provides dynamic urban path selection, traffic-aware following and lane behaviour. FastAPI exposes explicit autonomous/manual mode controls. During autonomous operation, confirmed HIGH/CRITICAL telemetry integrity findings cause a safe stop; the recovery endpoint restores the vehicle and resumes patrol.
 
 ## Security scenario coverage
 
