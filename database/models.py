@@ -82,6 +82,8 @@ class RecoveryRecord(Base):
 
 
 class MaintenanceLogRecord(Base):
+    """Tamper-evident simulated maintenance log entries."""
+
     __tablename__ = "maintenance_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

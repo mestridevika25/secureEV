@@ -27,3 +27,7 @@ reports/*
 secureev.db
 frontend/node_modules/
 frontend/dist/
+
+# Environment-specific secrets
+.env.*
+!.env.example

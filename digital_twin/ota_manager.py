@@ -108,6 +108,7 @@ class OTAManager(BaseECU):
         return dict(state)
 
     def record_ecu_update(self, ecu_id: str, state: dict) -> dict:
+        """Retain an independent OTA-side copy of a receiver's result."""
         self.ecu_update_states[ecu_id] = dict(state)
         return dict(state)
 
@@ -228,6 +229,7 @@ class OTAManager(BaseECU):
             "pending_signature_valid": self.pending_signature_valid,
             "previous_firmware_version": self.previous_firmware_version,
             "last_error": self.last_error,
-            "ecu_update_states": dict(self.ecu_update_states),
+            "ecu_update_states": {key: dict(value) for key, value in self.ecu_update_states.items()},
+            "last_package_receipt": dict(self.last_package_receipt) if self.last_package_receipt else None,
         })
         return data
