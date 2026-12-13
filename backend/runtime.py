@@ -23,6 +23,7 @@ from digital_twin.bcm import BCM
 from digital_twin.bms import BMS
 from digital_twin.camera_module import CameraModule
 from digital_twin.charging_controller import ChargingController
+from digital_twin.cloud_update_source import LocalCloudUpdateSource
 from digital_twin.digital_twin_manager import DigitalTwinManager
 from digital_twin.mcu import MCU
 from digital_twin.ota_manager import OTAManager
@@ -31,11 +32,13 @@ from digital_twin.vcu import VCU
 from digital_twin.vehicle_state import VehicleState
 from network.control_bridge import MQTTControlBridge
 from network.control_schema import create_vcu_control_message
+from network.message_schema import create_message
 from network.ecu_telemetry_bridge import ECUTelemetryBridge
 from network.mqtt_config import (
     ACU_TELEMETRY,
     BMS_TELEMETRY,
     BCM_TELEMETRY,
+    BCM_COMMAND,
     CAMERA_TELEMETRY,
     CHARGING_TELEMETRY,
     MCU_TELEMETRY,
@@ -49,7 +52,7 @@ from network.subscriber import MQTTSubscriber
 from red_team.control_injection import ControlInjectionAttacker
 from red_team.data_spoofing import DataSpoofingAttacker
 from red_team.firmware_attacks import FirmwareAttacker
-from simulation.carla_bridge import CarlaBridge
+from simulation.carla_bridge import DEFAULT_VEHICLE_BLUEPRINT, CarlaBridge
 
 ECU_TOPICS = {
     "VCU": VCU_TELEMETRY,
@@ -87,6 +90,8 @@ class SecureEVRuntime:
         self._lock = threading.RLock()
         self._carla_operation_lock = threading.RLock()
         self._attack_condition = threading.Condition()
+        self._receiver_lock = threading.RLock()
+        self._receiver_waiters: dict[str, tuple[threading.Event, dict[str, Any] | None]] = {}
         self._telemetry_outcomes: dict[str, dict[str, Any]] = {}
         self._control_outcomes: dict[str, dict[str, Any]] = {}
         self._stop_event = threading.Event()
@@ -104,6 +109,7 @@ class SecureEVRuntime:
         self.last_loop_time: float | None = None
 
         self.bridge: CarlaBridge | None = None
+        self.cloud_update_source = LocalCloudUpdateSource()
         self.state: VehicleState | None = None
         self.manager: DigitalTwinManager | None = None
         self.vcu: VCU | None = None
@@ -164,7 +170,7 @@ class SecureEVRuntime:
 
         try:
             bridge = CarlaBridge(host="localhost", port=2000, timeout=10.0)
-            bridge.spawn_vehicle("vehicle.tesla.model3", spawn_index=0)
+            bridge.spawn_vehicle(DEFAULT_VEHICLE_BLUEPRINT, spawn_index=0)
             bridge.set_autopilot(False)
             # CARLA RGB sensors can materially increase GPU pressure on some
             # Windows systems. Keep the core SecureEV runtime stable by making
@@ -176,7 +182,7 @@ class SecureEVRuntime:
             vcu = VCU(state, bridge)
             charging = ChargingController(state, charging_power_kw=11.0)
             bms = BMS(state, vcu=vcu, charging_controller=charging)
-            bcm = BCM(state)
+            bcm = BCM(state, bridge)
             mcu = MCU(state, vcu=vcu)
             tcu = TCU(state, bridge)
             acu = ACU(state)
@@ -238,6 +244,8 @@ class SecureEVRuntime:
             for topic in ECU_TOPICS.values():
                 if not telemetry_subscriber.subscribe(topic, qos=1):
                     raise RuntimeError(f"Failed to subscribe to telemetry topic: {topic}")
+            if not telemetry_subscriber.subscribe(BCM_COMMAND, qos=1):
+                raise RuntimeError(f"Failed to subscribe to command topic: {BCM_COMMAND}")
 
             self._bind_runtime(
                 bridge=bridge,
@@ -477,6 +485,16 @@ class SecureEVRuntime:
             pass
 
     def _on_telemetry_message(self, topic: str, payload: dict[str, Any]) -> None:
+        receiver_result = None
+        if topic == BCM_COMMAND and self.bcm is not None:
+            receiver_result = self.bcm.consume_command(payload)
+        elif topic == TCU_TELEMETRY and self.tcu is not None:
+            receiver_result = self.tcu.consume_telemetry(payload)
+        elif topic == CHARGING_TELEMETRY and self.charging is not None:
+            receiver_result = self.charging.consume_session_telemetry(payload)
+        if receiver_result and receiver_result.get("message_id"):
+            self._ack_receiver_message(receiver_result["message_id"], receiver_result)
+
         ecu = str(payload.get("ecu", "")).upper()
         if self.response_engine is not None and not self.response_engine.is_ecu_trusted(ecu):
             if ecu not in self._quarantine_reported:
@@ -594,6 +612,55 @@ class SecureEVRuntime:
                     "timestamp": time.time(),
                 }
             )
+
+    def _ack_receiver_message(self, message_id: str, result: dict[str, Any]) -> None:
+        with self._receiver_lock:
+            waiter = self._receiver_waiters.get(str(message_id))
+            if waiter is None:
+                return
+            event, _ = waiter
+            self._receiver_waiters[str(message_id)] = (event, dict(result))
+            event.set()
+
+    def publish_and_wait_for_receiver(
+        self, topic: str, message: dict[str, Any], *, timeout: float = 3.0
+    ) -> dict[str, Any]:
+        if self.publisher is None:
+            raise RuntimeError("Local MQTT publisher is unavailable.")
+        message_id = str(message.get("message_id") or "")
+        if not message_id:
+            raise ValueError("Receiver-bound messages require a message_id.")
+        event = threading.Event()
+        with self._receiver_lock:
+            self._receiver_waiters[message_id] = (event, None)
+        published = self.publisher.publish(topic, message, qos=1)
+        if not published:
+            with self._receiver_lock:
+                self._receiver_waiters.pop(message_id, None)
+            return {"published": False, "consumed": False, "message_id": message_id}
+        received = event.wait(timeout)
+        with self._receiver_lock:
+            _event, result = self._receiver_waiters.pop(message_id, (event, None))
+        return {
+            "published": True, "consumed": bool(received and result and result.get("processed")),
+            "message_id": message_id, "receiver_result": result,
+        }
+
+    def deliver_bcm_command(self, command: str) -> dict[str, Any]:
+        if command not in {"lock", "unlock"}:
+            raise ValueError("BCM command must be lock or unlock.")
+        self.control_sequence += 1
+        message = create_message(
+            ecu="BCM", message_type="command", data={"command": command},
+            sequence=self.control_sequence, vehicle_id=VEHICLE_ID,
+        )
+        return self.publish_and_wait_for_receiver(BCM_COMMAND, message)
+
+    def publish_gps_attack(self, scenario: Any) -> dict[str, Any]:
+        return self.publish_and_wait_for_receiver(scenario.topic, scenario.message)
+
+    def publish_charging_session(self, message: dict[str, Any]) -> dict[str, Any]:
+        return self.publish_and_wait_for_receiver(CHARGING_TELEMETRY, message)
 
     def _on_security_event(self, event: Any) -> None:
         message_id = getattr(event, "message_id", None)
@@ -713,12 +780,20 @@ class SecureEVRuntime:
     def get_runtime_status(self) -> dict[str, Any]:
         control = self.control_bridge
         response = self.runtime_response
+        bridge = self.bridge
+        vehicle_status = (
+            bridge.get_vehicle_status()
+            if bridge is not None and callable(getattr(bridge, "get_vehicle_status", None))
+            else {"spawned": False, "actor_id": None, "type_id": None,
+                  "door_animation_supported": None}
+        )
         return {
             "running": self.running,
             "started_at": self.started_at,
             "last_loop_time": self.last_loop_time,
             "start_error": self.start_error,
             "vehicle_id": VEHICLE_ID,
+            "carla_vehicle": vehicle_status,
             "ecu_status": self.get_ecu_status(),
             "control_bridge": {
                 "received": control.received_count if control else 0,
@@ -735,6 +810,11 @@ class SecureEVRuntime:
                 else [],
             },
             "camera": self.camera_status(),
+            "bcm": self.bcm.telemetry() if self.bcm is not None else {},
+            "bms": self.bms.telemetry() if self.bms is not None else {},
+            "charging": self.charging.telemetry() if self.charging is not None else {},
+            "tcu": self.tcu.telemetry() if self.tcu is not None else {},
+            "ota": self.ota.telemetry() if self.ota is not None else {},
             "autonomy": self.bridge.get_autonomy_status() if self.bridge is not None else {"enabled": False, "mode": "MANUAL"},
         }
 
@@ -745,45 +825,62 @@ class SecureEVRuntime:
         return {
             "enabled": self.camera_enabled,
             "attached": self.bridge is not None and self.bridge.camera is not None,
+            "view": self.bridge.camera_view if self.bridge is not None else None,
             "frame_available": bool(camera.frame_available),
             "frame_sequence": int(camera.frame_sequence),
             "source": camera.vehicle_state.camera_feed_source,
             "last_frame_timestamp": camera.last_frame_timestamp,
             "last_frame_size": camera.last_frame_size,
+            **camera.frame_metadata(),
+            **camera.attack_status(),
         }
 
     def get_camera_jpeg(self) -> bytes | None:
         if self.camera is None or not self.running:
             return None
-        return self.bridge.get_camera_jpeg() if self.bridge is not None else None
+        if self.bridge is None or self.bridge.camera is None:
+            return None
+        processed = self.camera.latest_processed_frame() if self.camera is not None else None
+        return processed.jpeg if processed is not None else None
 
     def camera_mjpeg_stream(self, interval: float = 0.10) -> Iterator[bytes]:
         """Yield an MJPEG stream for a browser ``<img>`` element."""
         last_frame: bytes | None = None
         while self.running and not self._stop_event.is_set():
-            frame = self.get_camera_jpeg()
-            if frame and frame != last_frame:
-                last_frame = frame
+            processed = self.camera.latest_processed_frame() if self.camera is not None else None
+            if processed is not None and processed.jpeg != last_frame:
+                last_frame = processed.jpeg
+                headers = (
+                    f"X-Camera-Mode: {processed.mode}\r\n"
+                    f"X-Original-Frame-ID: {processed.original_frame_id}\r\n"
+                    f"X-Original-Timestamp: {processed.original_timestamp}\r\n"
+                    f"X-Processed-Frame-ID: {processed.processed_frame_id}\r\n"
+                    f"X-Processed-Timestamp: {processed.processed_timestamp}\r\n"
+                ).encode("ascii")
                 yield (
                     b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n"
-                    b"Cache-Control: no-cache\r\n"
-                    b"\r\n" + frame + b"\r\n"
+                    + b"Content-Type: image/jpeg\r\n"
+                    + headers
+                    + b"Cache-Control: no-cache\r\n"
+                    + b"\r\n" + processed.jpeg + b"\r\n"
                 )
             time.sleep(interval)
 
-    def enable_camera(self) -> tuple[bool, str]:
+    def enable_camera(self, view: str = "rear") -> tuple[bool, str]:
         """Attach the low-resolution CARLA RGB camera on demand."""
         if not self.running:
             raise RuntimeError("Start the SecureEV runtime before enabling the camera.")
         if self.bridge is None or self.bridge.vehicle is None:
             raise RuntimeError("No active CARLA vehicle is available.")
-        if self.bridge.camera is not None:
+        view = str(view).strip().lower()
+        if view not in {"front", "rear"}:
+            raise ValueError("Camera view must be front or rear.")
+        if self.bridge.camera is not None and self.bridge.camera_view == view:
             self.camera_enabled = True
-            return True, "CARLA camera is already enabled."
-        self.bridge.attach_rgb_camera(width=320, height=180, fov=90.0)
+            return True, f"CARLA {view} camera is already enabled."
+        self.bridge.attach_rgb_camera(width=320, height=180, fov=90.0, view=view)
         self.camera_enabled = True
-        return True, "CARLA camera enabled."
+        return True, f"CARLA {view} camera enabled."
 
     def disable_camera(self) -> tuple[bool, str]:
         """Detach the RGB camera to reduce rendering/GPU load."""

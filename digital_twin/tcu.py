@@ -50,6 +50,11 @@ class TCU(BaseECU):
         if not self.is_online():
             return
 
+        # A received non-CARLA report remains authoritative until another TCU
+        # report is received; periodic ground-truth sampling must not erase it.
+        if self.gps_source != "CARLA":
+            return
+
         ground_truth = (
             self.carla_bridge.get_ground_truth_state()
         )
@@ -69,6 +74,22 @@ class TCU(BaseECU):
         )
 
         self._previous_update = time.time()
+
+    def consume_telemetry(self, message: dict) -> dict:
+        """Apply reported GPS from a received TCU MQTT telemetry envelope."""
+        if not isinstance(message, dict) or message.get("ecu") != "TCU":
+            raise ValueError("TCU telemetry envelope is invalid.")
+        data = message.get("data")
+        gps = data.get("reported_gps") if isinstance(data, dict) else None
+        if not isinstance(gps, dict) or any(axis not in gps for axis in ("x", "y", "z")):
+            raise ValueError("TCU telemetry must contain reported_gps coordinates.")
+        source = str(data.get("gps_source") or gps.get("source") or "UNKNOWN").upper()
+        self.gps_source = source
+        self.vehicle_state.reported_gps = {
+            "x": float(gps["x"]), "y": float(gps["y"]), "z": float(gps["z"]),
+            "source": source, "timestamp": message.get("timestamp", time.time()),
+        }
+        return {"message_id": message.get("message_id"), "reported_gps": dict(self.vehicle_state.reported_gps), "processed": True}
 
     # ---------------------------------------------------------
     # GPS source configuration

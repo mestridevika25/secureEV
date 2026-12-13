@@ -24,6 +24,24 @@ function Wait-Port([int]$Port, [int]$TimeoutSeconds = 60) {
     return $false
 }
 
+function Test-FrontendRoot {
+    try {
+        $response = Invoke-WebRequest -Uri 'http://127.0.0.1:5173/' -TimeoutSec 2 -UseBasicParsing
+        return $response.StatusCode -ge 200 -and $response.StatusCode -lt 300
+    } catch {
+        return $false
+    }
+}
+
+function Wait-FrontendRoot([int]$TimeoutSeconds = 30) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-FrontendRoot) { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $false
+}
+
 function Test-CarlaApi {
     if (-not (Test-Path $PythonExe)) { return $false }
     $checkScript = Join-Path $PSScriptRoot 'check_carla.py'
@@ -149,7 +167,7 @@ if (-not $status.running) {
 Write-Host 'SecureEV runtime: OK' -ForegroundColor Green
 
 # 5. Frontend
-if (-not (Test-Port 5173)) {
+if (-not (Test-FrontendRoot)) {
     if (-not (Test-Path $FrontendRoot)) { throw "Frontend directory not found: $FrontendRoot" }
     if (-not (Test-Path (Join-Path $FrontendRoot 'node_modules'))) {
         Write-Host 'Installing frontend dependencies...'
@@ -157,11 +175,13 @@ if (-not (Test-Port 5173)) {
         try { npm install } finally { Pop-Location }
     }
     Write-Host 'Starting React/Vite dashboard...'
-    Start-Process powershell.exe `
+    $ViteCli = Join-Path $FrontendRoot 'node_modules\vite\bin\vite.js'
+    if (-not (Test-Path $ViteCli)) { throw "Vite CLI not found at $ViteCli" }
+    Start-Process -FilePath 'node.exe' `
         -WorkingDirectory $FrontendRoot `
-        -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-Command','npm run dev -- --configLoader runner'
+        -ArgumentList @($ViteCli, '--host=127.0.0.1', '--port=5173', '--strictPort')
 }
-if (-not (Wait-Port 5173 30)) { throw 'Vite dashboard did not become available on port 5173.' }
+if (-not (Wait-FrontendRoot 30)) { throw 'Vite dashboard root did not return a successful HTTP response on 127.0.0.1:5173.' }
 
 Write-Host ''
 Write-Host 'SecureEV is ready.' -ForegroundColor Green

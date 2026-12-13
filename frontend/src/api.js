@@ -32,10 +32,13 @@ export const api = {
   getResponses: () => request('/history/responses?limit=50'),
   getSecurityHistory: () => request('/history/security?limit=100'),
   getRecoveryHistory: () => request('/history/recovery?limit=50'),
+  getMaintenanceRecords: () => request('/maintenance/records?limit=200'),
+  getMaintenanceRecord: (recordId) => request(`/maintenance/records/${encodeURIComponent(recordId)}`),
+  getMaintenanceAudit: (recordId = '') => request(`/maintenance/audit?limit=200${recordId ? `&record_id=${encodeURIComponent(recordId)}` : ''}`),
   startRuntime: () => request('/runtime/start', { method: 'POST' }),
   stopRuntime: () => request('/runtime/stop', { method: 'POST' }),
   recoverRuntime: () => request('/runtime/recover', { method: 'POST' }),
-  startCamera: () => request('/camera/start', { method: 'POST' }),
+  startCamera: (view = 'rear') => request(`/camera/start?view=${encodeURIComponent(view)}`, { method: 'POST' }),
   stopCamera: () => request('/camera/stop', { method: 'POST' }),
   emergencyBrake: () => request('/vehicle/emergency-brake', { method: 'POST' }),
   startAutonomous: (targetSpeedKmh = 28) => request('/vehicle/autonomous/start', { method: 'POST', body: JSON.stringify({ target_speed_kmh: targetSpeedKmh }) }),
@@ -49,6 +52,13 @@ export const api = {
     method: 'POST',
     body: JSON.stringify({ name }),
   }),
+  launchAttackExecution: (attackId, parameters = {}) => request(`/attacks/${encodeURIComponent(attackId)}/executions`, {
+    method: 'POST', body: JSON.stringify({ parameters }),
+  }),
+  getAttackCatalogue: () => request('/attacks/catalogue'),
+  getAttackExecutions: () => request('/attacks/executions?limit=50'),
+  getAttackExecution: (executionId) => request(`/attacks/executions/${encodeURIComponent(executionId)}`),
+  stopAttackExecution: (executionId) => request(`/attacks/executions/${encodeURIComponent(executionId)}/stop`, { method: 'POST' }),
 };
 
 export function websocketUrl() {

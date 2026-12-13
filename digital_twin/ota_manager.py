@@ -49,6 +49,67 @@ class OTAManager(BaseECU):
         self.previous_firmware_version: Optional[str] = None
         self.update_state = "idle"
         self.last_error: Optional[str] = None
+        self.ecu_update_states: dict[str, dict] = {}
+        self.last_package_receipt: dict | None = None
+
+    def receive_cloud_package(
+        self, *, package_id: str, version: str, package_data: bytes,
+        signature_valid: bool,
+    ) -> dict:
+        """Receive and validate a package using the configured Blue Team verifier."""
+        import time
+
+        received_at = time.time()
+        signature = (
+            self.integrity_checker.sign_firmware_package(bytes(package_data))
+            if signature_valid and self.integrity_checker.firmware_verification_configured
+            else "tampered-signature"
+        )
+        package_hash = self.stage_update(version, package_data, signature)
+        staged_at = time.time()
+        staged = self.update_state == "staged"
+        verified = bool(self.pending_signature_valid)
+        accepted = self.install_update()
+        receipt = {
+            "receiver": self.ecu_id, "package_id": package_id, "version": version,
+            "package_hash": package_hash, "delivered": True, "received": True,
+            "received_at": received_at, "staged": staged, "staged_at": staged_at,
+            "signature_validation_performed": True, "signature_valid": verified,
+            "accepted": accepted, "outcome": "APPLIED" if accepted else "REJECTED",
+            "rejection_reason": self.last_error if not accepted else None,
+        }
+        self.last_package_receipt = receipt
+        return dict(receipt)
+
+    def receive_ecu_update(
+        self, ecu_id: str, version: str, package_data: bytes, package_integrity: str,
+    ) -> dict:
+        allowed_ecus = {"VCU", "BMS", "BCM", "MCU", "TCU", "ACU"}
+        if ecu_id not in allowed_ecus:
+            raise ValueError(f"Unsupported simulated ECU: {ecu_id}")
+        if not version or not version.strip():
+            raise ValueError("Firmware version cannot be empty.")
+        if not isinstance(package_data, (bytes, bytearray)) or not package_data:
+            raise ValueError("package_data must be non-empty bytes.")
+        if package_integrity not in {"valid", "tampered"}:
+            raise ValueError("package_integrity must be 'valid' or 'tampered'.")
+        previous = self.ecu_update_states.get(ecu_id, {}).get(
+            "firmware_version", self.vehicle_state.firmware_version
+        )
+        state = {
+            "ecu_id": ecu_id, "previous_firmware_version": previous,
+            "firmware_version": version.strip(), "update_state": "applied",
+            "package_status": "received", "package_integrity": package_integrity,
+            "package_size": len(package_data), "package_received": True,
+            "update_processing_status": "processed", "attempted_version": version.strip(),
+            "resulting_update_state": "applied", "last_update_error": None,
+        }
+        self.ecu_update_states[ecu_id] = state
+        return dict(state)
+
+    def record_ecu_update(self, ecu_id: str, state: dict) -> dict:
+        self.ecu_update_states[ecu_id] = dict(state)
+        return dict(state)
 
     def update(self) -> None:
         if not self.is_online():
@@ -167,5 +228,6 @@ class OTAManager(BaseECU):
             "pending_signature_valid": self.pending_signature_valid,
             "previous_firmware_version": self.previous_firmware_version,
             "last_error": self.last_error,
+            "ecu_update_states": dict(self.ecu_update_states),
         })
         return data

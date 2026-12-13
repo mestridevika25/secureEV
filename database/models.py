@@ -90,3 +90,31 @@ class MaintenanceLogRecord(Base):
     data: Mapped[dict[str, Any]] = mapped_column(JSON)
     previous_hash: Mapped[str] = mapped_column(String(64))
     record_hash: Mapped[str] = mapped_column(String(64), index=True)
+
+
+class MaintenanceRecord(Base):
+    """Locally simulated vehicle service history."""
+
+    __tablename__ = "maintenance_records"
+
+    record_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    vehicle_id: Mapped[str] = mapped_column(String(64), index=True)
+    service_date: Mapped[str] = mapped_column(String(32), index=True)
+    description: Mapped[str] = mapped_column(Text)
+    odometer_km: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+
+class MaintenanceAuditRecord(Base):
+    """Local database audit events for maintenance mutations."""
+
+    __tablename__ = "maintenance_audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    record_id: Mapped[str] = mapped_column(String(64), index=True)
+    operation: Mapped[str] = mapped_column(String(16), index=True)
+    timestamp: Mapped[str] = mapped_column(String(40), index=True)
+    before_record: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    after_record: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
