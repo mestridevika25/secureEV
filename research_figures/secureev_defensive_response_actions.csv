@@ -1,0 +1,6 @@
+response_action,executed_rows,source_table
+emergency_brake,20,responses
+isolate_ecu,20,responses
+mark_untrusted,20,responses
+update_rejected,4,responses
+tampering_detected,2,responses

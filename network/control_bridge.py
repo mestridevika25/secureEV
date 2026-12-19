@@ -11,6 +11,7 @@ out of the MQTT callback thread.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from queue import Empty, Queue
 from typing import Any
@@ -95,7 +96,12 @@ class MQTTControlBridge:
         # unexpected topic instead of silently ignoring it.
         return self.subscriber.subscribe(CONTROL_WILDCARD, qos=1)
 
-    def process_pending_commands(self, max_commands: int = 10) -> int:
+    def process_pending_commands(
+        self,
+        max_commands: int = 10,
+        *,
+        command_filter: Callable[[dict[str, Any]], bool] | None = None,
+    ) -> int:
         """Apply queued commands from the main simulation thread."""
 
         if max_commands <= 0:
@@ -110,7 +116,13 @@ class MQTTControlBridge:
                 break
 
             try:
-                self._apply_command(pending.message)
+                if command_filter is None or command_filter(pending.message):
+                    self._apply_command(pending.message)
+                else:
+                    self.rejected_count += 1
+                    self.last_rejection_reason = (
+                        "command rejected by runtime safety filter"
+                    )
             finally:
                 self._queue.task_done()
 

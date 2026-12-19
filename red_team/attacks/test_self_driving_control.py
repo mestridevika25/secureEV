@@ -72,9 +72,17 @@ def test_attack_is_registered_and_applies_bounded_control_through_vcu():
     assert result["target"] == "VCU"
     assert result["details"]["target_vehicle"] == "741"
     assert result["details"]["control_applied"] is True
+    assert result["details"]["control_profile"] == "linear_ramp"
+    assert result["details"]["control_ramp_steps_applied"] == 5
     assert result["details"]["ground_truth_after"]["speed_kmh"] == 0.5
     assert result["details"]["control_result"] == {"accepted": True, "reason": None}
-    assert runtime.bridge.controls[0] == {"throttle": 0.15, "brake": 0.0, "steer": 0.1}
+    ramp = runtime.bridge.controls[:-1]
+    assert len(ramp) == 5
+    assert ramp[0] == {"throttle": 0.03, "brake": 0.0, "steer": 0.02}
+    assert ramp[-1] == {"throttle": 0.15, "brake": 0.0, "steer": 0.1}
+    assert [command["throttle"] for command in ramp] == sorted(
+        command["throttle"] for command in ramp
+    )
     assert runtime.bridge.controls[-1] == {"throttle": 0.0, "brake": 0.0, "steer": 0.0}
     assert result["details"]["duration_actual_s"] <= 0.1
 
@@ -130,9 +138,13 @@ def test_attack_control_reaches_existing_carla_bridge_actor(monkeypatch):
     ).as_dict()
 
     assert result["status"] == "completed"
-    assert actor.controls[0].throttle == 0.15
+    assert len(actor.controls) == 6
+    assert actor.controls[0].throttle == 0.03
     assert actor.controls[0].brake == 0.0
-    assert actor.controls[0].steer == 0.1
+    assert actor.controls[0].steer == 0.02
+    assert actor.controls[-2].throttle == 0.15
+    assert actor.controls[-2].brake == 0.0
+    assert actor.controls[-2].steer == 0.1
     assert actor.controls[-1].throttle == 0.0
     assert actor.controls[-1].brake == 0.0
     assert actor.controls[-1].steer == 0.0

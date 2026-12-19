@@ -232,7 +232,7 @@ def test_dashboard_unlock_then_attack_does_not_repeat_native_open(monkeypatch):
     state = VehicleState()
     bcm = BCM(state, bridge)
 
-    def deliver(command):
+    def deliver(command, execution_id=None):
         return {"published": True, "consumed": True, "receiver_result": bcm.consume_command({
             "ecu": "BCM", "message_type": "command", "message_id": command,
             "data": {"command": command},

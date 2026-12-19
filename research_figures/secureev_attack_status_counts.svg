@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="650" viewBox="0 0 1100 650" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV logged attack-record statuses</title>
+  <desc id="description">Counts of attack rows by stored status: 65 completed, 20 defended, 12 failed, and 6 published, 103 rows total.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .label { font-size: 16px; }
+    .value { font-size: 16px; font-weight: 700; }
+    .footnote { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+  </style>
+  <rect width="1100" height="650" fill="#ffffff"/>
+  <text class="title" x="80" y="58">Logged attack-record statuses</text>
+  <text class="subtitle" x="80" y="88">103 attack rows in secureev.db · snapshot inspected 2026-12-18</text>
+  <g aria-hidden="true">
+    <line class="grid" x1="300" y1="150" x2="300" y2="455"/>
+    <line class="grid" x1="380" y1="150" x2="380" y2="455"/>
+    <line class="grid" x1="460" y1="150" x2="460" y2="455"/>
+    <line class="grid" x1="540" y1="150" x2="540" y2="455"/>
+    <line class="grid" x1="620" y1="150" x2="620" y2="455"/>
+    <line class="grid" x1="700" y1="150" x2="700" y2="455"/>
+    <line class="grid" x1="780" y1="150" x2="780" y2="455"/>
+    <line class="grid" x1="860" y1="150" x2="860" y2="455"/>
+  </g>
+  <text class="label" x="280" y="198" text-anchor="end">Completed</text>
+  <rect x="300" y="174" width="520" height="38" rx="5" fill="#2878b5"/>
+  <text class="value" x="832" y="199">65</text>
+  <text class="label" x="280" y="270" text-anchor="end">Defended</text>
+  <rect x="300" y="246" width="160" height="38" rx="5" fill="#58a58a"/>
+  <text class="value" x="472" y="271">20</text>
+  <text class="label" x="280" y="342" text-anchor="end">Failed</text>
+  <rect x="300" y="318" width="96" height="38" rx="5" fill="#c65b5b"/>
+  <text class="value" x="408" y="343">12</text>
+  <text class="label" x="280" y="414" text-anchor="end">Published</text>
+  <rect x="300" y="390" width="48" height="38" rx="5" fill="#e2a543"/>
+  <text class="value" x="360" y="415">6</text>
+  <g class="axis" text-anchor="middle">
+    <text x="300" y="480">0</text>
+    <text x="380" y="480">10</text>
+    <text x="460" y="480">20</text>
+    <text x="540" y="480">30</text>
+    <text x="620" y="480">40</text>
+    <text x="700" y="480">50</text>
+    <text x="780" y="480">60</text>
+    <text x="860" y="480">70</text>
+  </g>
+  <text class="axis" x="575" y="510" text-anchor="middle">Number of stored attack rows</text>
+  <line x1="80" y1="545" x2="1020" y2="545" stroke="#dce3ed"/>
+  <text class="footnote" x="80" y="572">Source: attacks table, 2026-10-25 through 2026-12-17. Counts are stored status labels.</text>
+  <text class="footnote" x="80" y="594">“Completed” means the scenario execution completed; it does not mean the simulated attack succeeded.</text>
+  <text class="footnote" x="80" y="616">Mixed history is not a matched benchmark and cannot establish prevention or failure rates.</text>
+</svg>

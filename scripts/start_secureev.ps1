@@ -122,19 +122,18 @@ if (-not (Wait-Port 1883 30)) { throw 'MQTT broker did not become available on p
 Write-Host 'MQTT: OK' -ForegroundColor Green
 
 # 2. CARLA
-# CARLA is intentionally started by scripts\start_carla.bat.  Keeping the
-# heavyweight simulator startup separate makes the all-in-one application
-# startup deterministic and avoids duplicate/stale CARLA processes.
-if (-not (Test-Path $CarlaExe)) {
-    throw "CARLA executable not found at $CarlaExe. Set SECUREEV_CARLA_HOME or edit this path in scripts/start_secureev.ps1."
-}
-
+# CARLA is started separately. Check the live RPC endpoint first; a running
+# server does not require the launcher to know where CarlaUE4.exe is installed.
 if (-not (Test-CarlaApi)) {
     Write-Host ''
     Write-Host 'CARLA is not ready on localhost:2000.' -ForegroundColor Yellow
-    Write-Host 'Start CARLA first with:' -ForegroundColor Yellow
-    Write-Host "  $CarlaExe -quality-level=Low -nosound -windowed -ResX=1024 -ResY=576 -dx11 -carla-rpc-port=2000" -ForegroundColor Cyan
-    Write-Host 'Or run: scripts\start_carla.bat' -ForegroundColor Cyan
+    if (Test-Path $CarlaExe) {
+        Write-Host 'Start CARLA first with:' -ForegroundColor Yellow
+        Write-Host "  $CarlaExe -quality-level=Low -nosound -windowed -ResX=1024 -ResY=576 -dx11 -carla-rpc-port=2000" -ForegroundColor Cyan
+        Write-Host 'Or run: scripts\start_carla.bat' -ForegroundColor Cyan
+    } else {
+        Write-Host "No CarlaUE4.exe found at $CarlaExe. Set SECUREEV_CARLA_HOME only if you need to launch CARLA." -ForegroundColor Yellow
+    }
     throw 'CARLA Python RPC API is not ready on localhost:2000.'
 }
 Write-Host 'CARLA API: OK' -ForegroundColor Green
@@ -177,9 +176,10 @@ if (-not (Test-FrontendRoot)) {
     Write-Host 'Starting React/Vite dashboard...'
     $ViteCli = Join-Path $FrontendRoot 'node_modules\vite\bin\vite.js'
     if (-not (Test-Path $ViteCli)) { throw "Vite CLI not found at $ViteCli" }
+    $ViteArguments = '"{0}" --host=127.0.0.1 --port=5173 --strictPort --configLoader runner' -f $ViteCli
     Start-Process -FilePath 'node.exe' `
         -WorkingDirectory $FrontendRoot `
-        -ArgumentList @($ViteCli, '--host=127.0.0.1', '--port=5173', '--strictPort')
+        -ArgumentList $ViteArguments
 }
 if (-not (Wait-FrontendRoot 30)) { throw 'Vite dashboard root did not return a successful HTTP response on 127.0.0.1:5173.' }
 

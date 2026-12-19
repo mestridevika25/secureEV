@@ -3,7 +3,7 @@ from sqlalchemy.orm import sessionmaker
 
 from backend import main
 from database.db import Base
-from database.models import AttackRecord
+from database.models import AttackRecord, ResponseRecord, SecurityEventRecord
 
 
 def test_attack_execution_history_survives_service_restart(tmp_path, monkeypatch):
@@ -40,6 +40,15 @@ def test_attack_execution_history_survives_service_restart(tmp_path, monkeypatch
                 name="unlock_lock", status="running",
                 details={"execution_id": "execution-interrupted", "attack_id": "unlock_lock", "status": "running"},
             ),
+            ResponseRecord(
+                action="isolate_ecu",
+                ecu="TCU",
+                attack_type="gps_spoofing",
+                severity="HIGH",
+                executed=True,
+                reason="spoofed coordinates rejected",
+                execution_id="execution-gps",
+            ),
         ])
         db.commit()
 
@@ -60,9 +69,44 @@ def test_attack_execution_history_survives_service_restart(tmp_path, monkeypatch
     assert history[1]["result"] == completed["result"]
     assert history[1]["started_at"] == completed["started_at"]
     assert history[1]["finished_at"] == completed["finished_at"]
+    assert restarted.response_history[0]["execution_id"] == "execution-gps"
     assert main.attack_execution_status("execution-completed")["result"] == completed["result"]
     assert main.attack_execution_status("execution-failed")["error"] == failed["error"]
     assert restarted.attack_manager.status("execution-interrupted") is None
 
     restarted.attack_manager._pool.shutdown(wait=True)
+    engine.dispose()
+
+
+def test_ids_finding_is_visible_and_persisted_with_execution_correlation(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'ids.db'}")
+    Base.metadata.create_all(engine)
+    test_sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(main, "SessionLocal", test_sessions)
+    service = main.SecureEVService()
+
+    service.handle_runtime_event({
+        "type": "ids_detection",
+        "event_type": "ids_detection",
+        "timestamp": 123.0,
+        "detected": True,
+        "execution_id": "execution-ids-test",
+        "message_id": "mqtt-message-ids-test",
+        "attack_id": "vehicle_flag_charging",
+        "attack_type": "charging_identity_spoofing",
+        "ecu": "CHG",
+        "field": "session_vehicle_id",
+        "severity": "HIGH",
+        "reason": "Charging session identity was rejected.",
+        "evidence": {"receiver_processed": False},
+        "mitigation_status": "blocked_by_receiver",
+    })
+
+    assert service.alerts[0]["execution_id"] == "execution-ids-test"
+    with test_sessions() as db:
+        row = db.query(SecurityEventRecord).one()
+    assert row.event_type == "ids_detection"
+    assert row.details["message_id"] == "mqtt-message-ids-test"
+    assert row.details["execution_id"] == "execution-ids-test"
+    service.attack_manager._pool.shutdown(wait=True)
     engine.dispose()

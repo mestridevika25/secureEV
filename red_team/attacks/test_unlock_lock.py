@@ -9,7 +9,7 @@ def make_runtime(locked=True):
     bcm = BCM(state)
     runtime = type("Runtime", (), {"state": state, "bcm": bcm})()
 
-    def deliver(command):
+    def deliver(command, execution_id=None):
         message = {"ecu": "BCM", "message_type": "command", "message_id": "unit-command", "data": {"command": command}}
         return {"published": True, "consumed": True, "receiver_result": bcm.consume_command(message)}
 

@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="980" viewBox="0 0 1500 980" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV IDS/IPS event-to-blockchain sequence</title>
+  <desc id="description">Sequence diagram: controlled attack or suspicious message reaches IPS and receiver; Monitor or Enforce determines handling; IDS evidence may cause a response; backend atomically saves evidence and an outbox row; asynchronous worker anchors digest; verification compares database digest with on-chain value; dashboard shows verified or mismatch.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L9,3 z" fill="#526078"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+      .title { font-size: 28px; font-weight: 700; }
+      .subtitle { font-size: 15px; fill: #526078; }
+      .actor { font-size: 13px; font-weight: 700; }
+      .step { font-size: 14px; }
+      .note { font-size: 13px; fill: #526078; }
+      .life { stroke: #b7c1ce; stroke-width: 2; stroke-dasharray: 6 6; }
+      .msg { stroke: #526078; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .reply { stroke: #7d8b9b; stroke-width: 1.8; stroke-dasharray: 7 5; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1500" height="980" fill="#ffffff"/>
+  <text class="title" x="60" y="54">Incident-to-audit sequence</text>
+  <text class="subtitle" x="60" y="82">Monitor observes; Enforce blocks selected inputs; anchoring is asynchronous and does not gate IPS decisions</text>
+
+  <g>
+    <rect x="35" y="112" width="160" height="58" rx="9" fill="#eef4fb" stroke="#3478b5" stroke-width="2"/>
+    <text class="actor" x="115" y="137" text-anchor="middle">Scenario /</text>
+    <text class="actor" x="115" y="155" text-anchor="middle">input source</text>
+    <rect x="230" y="112" width="150" height="58" rx="9" fill="#edf7f3" stroke="#58a58a" stroke-width="2"/>
+    <text class="actor" x="305" y="146" text-anchor="middle">IPS</text>
+    <rect x="415" y="112" width="160" height="58" rx="9" fill="#f3f5f8" stroke="#7892b1" stroke-width="2"/>
+    <text class="actor" x="495" y="137" text-anchor="middle">Receiver /</text>
+    <text class="actor" x="495" y="155" text-anchor="middle">simulation</text>
+    <rect x="610" y="112" width="150" height="58" rx="9" fill="#fff5e8" stroke="#dda843" stroke-width="2"/>
+    <text class="actor" x="685" y="146" text-anchor="middle">IDS</text>
+    <rect x="795" y="112" width="155" height="58" rx="9" fill="#fff0f0" stroke="#c65353" stroke-width="2"/>
+    <text class="actor" x="872" y="146" text-anchor="middle">Response engine</text>
+    <rect x="985" y="112" width="160" height="58" rx="9" fill="#f3f5f8" stroke="#7892b1" stroke-width="2"/>
+    <text class="actor" x="1065" y="137" text-anchor="middle">Backend +</text>
+    <text class="actor" x="1065" y="155" text-anchor="middle">SQLite outbox</text>
+    <rect x="1180" y="112" width="145" height="58" rx="9" fill="#f2eef9" stroke="#8a6bb1" stroke-width="2"/>
+    <text class="actor" x="1252" y="137" text-anchor="middle">Anchor</text>
+    <text class="actor" x="1252" y="155" text-anchor="middle">worker</text>
+    <rect x="1360" y="112" width="120" height="58" rx="9" fill="#eef4fb" stroke="#3478b5" stroke-width="2"/>
+    <text class="actor" x="1420" y="137" text-anchor="middle">EVM +</text>
+    <text class="actor" x="1420" y="155" text-anchor="middle">dashboard</text>
+  </g>
+
+  <g aria-hidden="true">
+    <line class="life" x1="115" y1="170" x2="115" y2="855"/>
+    <line class="life" x1="305" y1="170" x2="305" y2="855"/>
+    <line class="life" x1="495" y1="170" x2="495" y2="855"/>
+    <line class="life" x1="685" y1="170" x2="685" y2="855"/>
+    <line class="life" x1="872" y1="170" x2="872" y2="855"/>
+    <line class="life" x1="1065" y1="170" x2="1065" y2="855"/>
+    <line class="life" x1="1252" y1="170" x2="1252" y2="855"/>
+    <line class="life" x1="1420" y1="170" x2="1420" y2="855"/>
+  </g>
+
+  <path class="msg" d="M115 210 L305 210"/>
+  <text class="step" x="210" y="198" text-anchor="middle">1. Controlled scenario / message</text>
+  <rect x="220" y="226" width="170" height="102" rx="8" fill="#f7fbf9" stroke="#58a58a"/>
+  <text class="note" x="305" y="249" text-anchor="middle">Enforce:</text>
+  <text class="note" x="305" y="269" text-anchor="middle">block registered demo or</text>
+  <text class="note" x="305" y="289" text-anchor="middle">reject invalid selected input</text>
+  <text class="note" x="305" y="312" text-anchor="middle">Monitor: allow observation</text>
+
+  <path class="msg" d="M305 350 L495 350"/>
+  <text class="step" x="400" y="338" text-anchor="middle">2. Pass only if permitted</text>
+  <path class="reply" d="M495 385 L115 385"/>
+  <text class="step" x="305" y="374" text-anchor="middle">3. Receiver result + ground-truth evidence</text>
+
+  <path class="msg" d="M495 430 L685 430"/>
+  <text class="step" x="590" y="418" text-anchor="middle">4. Inspect evidence against scenario rules</text>
+  <path class="msg" d="M685 475 L1065 475"/>
+  <text class="step" x="875" y="463" text-anchor="middle">5. Persist finding (event ID, evidence, severity)</text>
+
+  <path class="msg" d="M685 520 L872 520"/>
+  <text class="step" x="778" y="508" text-anchor="middle">6. Supported finding</text>
+  <path class="msg" d="M872 565 L1065 565"/>
+  <text class="step" x="968" y="553" text-anchor="middle">7. Persist response + outbox atomically</text>
+
+  <path class="msg" d="M1065 620 L1252 620"/>
+  <text class="step" x="1158" y="608" text-anchor="middle">8. Worker reads pending outbox</text>
+  <path class="msg" d="M1252 670 L1420 670"/>
+  <text class="step" x="1335" y="658" text-anchor="middle">9. Submit hashed event ID + digest</text>
+  <path class="reply" d="M1420 715 L1252 715"/>
+  <text class="step" x="1335" y="703" text-anchor="middle">10. Transaction result / chain value</text>
+
+  <path class="msg" d="M1420 770 L1065 770"/>
+  <text class="step" x="1242" y="758" text-anchor="middle">11. Verify: compare SQLite digest with current contract</text>
+  <path class="reply" d="M1065 815 L1420 815"/>
+  <text class="step" x="1242" y="803" text-anchor="middle">12. Show verified, pending, mismatch, or unavailable</text>
+
+  <line x1="60" y1="870" x2="1440" y2="870" stroke="#dce3ed"/>
+  <text class="note" x="60" y="900">Full evidence remains off-chain. If the chain is unavailable, the IPS decision still occurs; the outbox retries anchoring later.</text>
+  <text class="note" x="60" y="924">Older records are not automatically backfilled. A ledger mismatch is displayed as an integrity warning, not a successful verification.</text>
+</svg>

@@ -44,7 +44,11 @@ class VehicleFlagChargingAttack:
         return normalized
 
     @staticmethod
-    def execute(runtime: Any, params: dict[str, Any]) -> AttackResult:
+    def execute(
+        runtime: Any,
+        params: dict[str, Any],
+        execution_id: str | None = None,
+    ) -> AttackResult:
         if runtime is None or getattr(runtime, "charging", None) is None:
             raise RuntimeError("Charging Controller is unavailable; start the SecureEV runtime first.")
         publisher = getattr(runtime, "publisher", None)
@@ -71,19 +75,23 @@ class VehicleFlagChargingAttack:
         deliver = getattr(runtime, "publish_charging_session", None)
         if not callable(deliver):
             raise RuntimeError("Charging MQTT receiver path is unavailable.")
-        receipt = deliver(message)
+        receipt = deliver(message, execution_id=execution_id)
         published = bool(receipt.get("published"))
         after = controller.telemetry()
         return AttackResult(
             attack_id=ATTACK_ID,
-            status="completed" if published and receipt.get("consumed") else "failed",
+            status="completed" if published else "failed",
             target=TARGET_ECU,
             message=(
                 "Charging MQTT session message was consumed by the controller."
-                if published and receipt.get("consumed") else "Charging session message was not consumed by the controller."
+                if receipt.get("consumed")
+                else "Charging session was published but rejected by the controller."
+                if published
+                else "Charging session message was not published."
             ),
             details={
                 "session_id": normalized["session_id"],
+                "execution_id": execution_id,
                 "manipulated_field": "vehicle_id",
                 "vehicle_id_before": before.get("session_vehicle_id") or VEHICLE_ID,
                 "vehicle_id_after": normalized["vehicle_id"],

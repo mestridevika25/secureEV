@@ -16,6 +16,7 @@ charging state/power information exposed by this controller.
 from __future__ import annotations
 
 from digital_twin.base_ecu import BaseECU
+from network.mqtt_config import VEHICLE_ID
 
 
 class ChargingController(BaseECU):
@@ -196,6 +197,14 @@ class ChargingController(BaseECU):
         vehicle_flag = data.get("vehicle_flag")
         if not all(isinstance(value, str) and value.strip() for value in (session_id, vehicle_id, vehicle_flag)):
             return {"message_id": message.get("message_id"), "processed": False, "reason": "No complete session identity/flag in telemetry."}
+        if vehicle_id != VEHICLE_ID:
+            return {
+                "message_id": message.get("message_id"),
+                "processed": False,
+                "detected": True,
+                "attack_type": "charging_identity_spoofing",
+                "reason": "Charging session vehicle ID does not match the configured vehicle.",
+            }
         self.apply_session_vehicle_flag(session_id, vehicle_id, vehicle_flag)
         return {
             "message_id": message.get("message_id"), "processed": True,

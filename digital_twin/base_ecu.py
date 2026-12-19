@@ -64,6 +64,15 @@ class BaseECU(ABC):
         if not isinstance(package_data, (bytes, bytearray)) or not package_data:
             raise ValueError("package_data must be non-empty bytes.")
         before = self.firmware_version
+        accepted = bool(ota_accepted and package_integrity == "valid")
+        if not accepted:
+            rejection_reason = (
+                "Package integrity check failed."
+                if package_integrity != "valid"
+                else "OTA manager rejected the package."
+            )
+        else:
+            rejection_reason = None
         result = {
             "package_received": True,
             "package_status": "received",
@@ -71,15 +80,15 @@ class BaseECU(ABC):
             "target_ecu": self.ecu_id,
             "previous_firmware_version": before,
             "attempted_version": version.strip(),
-            "resulting_update_state": "applied" if ota_accepted else "rejected_by_ota",
-            "last_update_error": None if ota_accepted else "OTA manager rejected the package.",
+            "resulting_update_state": "applied" if accepted else "rejected_by_ota",
+            "last_update_error": rejection_reason,
             "package_integrity": package_integrity,
             "package_size": len(package_data),
             "package_hash": hashlib.sha256(bytes(package_data)).hexdigest(),
-            "firmware_version": version.strip() if ota_accepted else before,
-            "update_state": "applied" if ota_accepted else "rejected",
+            "firmware_version": version.strip() if accepted else before,
+            "update_state": "applied" if accepted else "rejected",
         }
-        if ota_accepted:
+        if accepted:
             self.firmware_version = version.strip()
         self.firmware_update_state = result
         return dict(result)

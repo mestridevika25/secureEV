@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV executed defensive response records</title>
+  <desc id="description">66 response rows marked executed: 20 emergency brakes, 20 ECU isolations, 20 mark-untrusted actions, 4 update rejections, and 2 tampering-detected actions.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .label { font-size: 16px; }
+    .value { font-size: 16px; font-weight: 700; }
+    .footnote { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+  </style>
+  <rect width="1100" height="680" fill="#ffffff"/>
+  <text class="title" x="80" y="58">Executed defensive response records</text>
+  <text class="subtitle" x="80" y="88">66 response rows, all marked executed · snapshot inspected 2026-12-18</text>
+  <g aria-hidden="true">
+    <line class="grid" x1="330" y1="145" x2="330" y2="470"/>
+    <line class="grid" x1="430" y1="145" x2="430" y2="470"/>
+    <line class="grid" x1="530" y1="145" x2="530" y2="470"/>
+    <line class="grid" x1="630" y1="145" x2="630" y2="470"/>
+    <line class="grid" x1="730" y1="145" x2="730" y2="470"/>
+    <line class="grid" x1="830" y1="145" x2="830" y2="470"/>
+  </g>
+  <text class="label" x="310" y="190" text-anchor="end">Emergency brake</text>
+  <rect x="330" y="166" width="400" height="34" rx="5" fill="#c65b5b"/>
+  <text class="value" x="742" y="190">20</text>
+  <text class="label" x="310" y="254" text-anchor="end">Isolate ECU</text>
+  <rect x="330" y="230" width="400" height="34" rx="5" fill="#e08a55"/>
+  <text class="value" x="742" y="254">20</text>
+  <text class="label" x="310" y="318" text-anchor="end">Mark untrusted</text>
+  <rect x="330" y="294" width="400" height="34" rx="5" fill="#7892b1"/>
+  <text class="value" x="742" y="318">20</text>
+  <text class="label" x="310" y="382" text-anchor="end">Update rejected</text>
+  <rect x="330" y="358" width="80" height="34" rx="5" fill="#e2a543"/>
+  <text class="value" x="422" y="382">4</text>
+  <text class="label" x="310" y="446" text-anchor="end">Tampering detected</text>
+  <rect x="330" y="422" width="40" height="34" rx="5" fill="#58a58a"/>
+  <text class="value" x="382" y="446">2</text>
+  <g class="axis" text-anchor="middle">
+    <text x="330" y="495">0</text>
+    <text x="430" y="495">5</text>
+    <text x="530" y="495">10</text>
+    <text x="630" y="495">15</text>
+    <text x="730" y="495">20</text>
+    <text x="830" y="495">25</text>
+  </g>
+  <text class="axis" x="580" y="520" text-anchor="middle">Executed response rows</text>
+  <line x1="80" y1="550" x2="1020" y2="550" stroke="#dce3ed"/>
+  <text class="footnote" x="80" y="576">Source: responses table, 2026-10-25 through 2026-12-16; executed=1 for all 66 rows.</text>
+  <text class="footnote" x="80" y="598">Actions can co-occur for one incident; counts are not unique incidents or a mitigation-success rate.</text>
+  <text class="footnote" x="80" y="620">No labeled benign/attack trial set or response-latency measurement is available in this snapshot.</text>
+</svg>

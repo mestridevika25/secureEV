@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="650" viewBox="0 0 1100 650" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV operational record counts</title>
+  <desc id="description">Horizontal bar chart showing 103 attack records, 77 security events, 66 response records, 2 recovery records, and 0 blockchain anchors from the local database snapshot.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .label { font-size: 16px; }
+    .value { font-size: 16px; font-weight: 700; }
+    .footnote { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+  </style>
+  <rect width="1100" height="650" fill="#ffffff"/>
+  <text class="title" x="80" y="58">SecureEV operational record counts</text>
+  <text class="subtitle" x="80" y="88">Local SQLite snapshot · raw rows in each table · not unique, matched trials</text>
+
+  <g aria-hidden="true">
+    <line class="grid" x1="290" y1="150" x2="290" y2="510"/>
+    <line class="grid" x1="406.36" y1="150" x2="406.36" y2="510"/>
+    <line class="grid" x1="522.73" y1="150" x2="522.73" y2="510"/>
+    <line class="grid" x1="639.09" y1="150" x2="639.09" y2="510"/>
+    <line class="grid" x1="755.45" y1="150" x2="755.45" y2="510"/>
+    <line class="grid" x1="871.82" y1="150" x2="871.82" y2="510"/>
+    <line class="grid" x1="930" y1="150" x2="930" y2="510"/>
+  </g>
+
+  <text class="label" x="270" y="198" text-anchor="end">Attack records</text>
+  <rect x="290" y="174" width="599" height="34" rx="5" fill="#2878b5"/>
+  <text class="value" x="901" y="198">103</text>
+
+  <text class="label" x="270" y="270" text-anchor="end">Security events</text>
+  <rect x="290" y="246" width="448" height="34" rx="5" fill="#4a91c6"/>
+  <text class="value" x="750" y="270">77</text>
+
+  <text class="label" x="270" y="342" text-anchor="end">Response records</text>
+  <rect x="290" y="318" width="384" height="34" rx="5" fill="#58a58a"/>
+  <text class="value" x="686" y="342">66</text>
+
+  <text class="label" x="270" y="414" text-anchor="end">Recovery records</text>
+  <rect x="290" y="390" width="12" height="34" rx="5" fill="#e2a543"/>
+  <text class="value" x="314" y="414">2</text>
+
+  <text class="label" x="270" y="486" text-anchor="end">Blockchain anchors</text>
+  <circle cx="290" cy="462" r="5" fill="#b85c5c"/>
+  <text class="value" x="305" y="486">0</text>
+
+  <g class="axis" text-anchor="middle">
+    <text x="290" y="535">0</text>
+    <text x="406.36" y="535">20</text>
+    <text x="522.73" y="535">40</text>
+    <text x="639.09" y="535">60</text>
+    <text x="755.45" y="535">80</text>
+    <text x="871.82" y="535">100</text>
+    <text x="930" y="535">110</text>
+  </g>
+  <text class="axis" x="610" y="565" text-anchor="middle">Number of persisted records</text>
+  <line x1="80" y1="590" x2="1020" y2="590" stroke="#dce3ed"/>
+  <text class="footnote" x="80" y="615">Source: secureev.db, inspected 2026-12-18. Table counts are independent and may refer to different events.</text>
+  <text class="footnote" x="80" y="636">These counts describe logged activity; they do not measure IDS detection rate, IPS prevention rate, or blockchain success.</text>
+</svg>

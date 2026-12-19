@@ -1,0 +1,6 @@
+record_category,count,source_table
+Attack records,103,attacks
+Security events,77,security_events
+Response records,66,responses
+Recovery records,2,recovery_events
+Blockchain anchors,0,blockchain_anchors

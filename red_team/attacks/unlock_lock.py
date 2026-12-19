@@ -30,7 +30,11 @@ class UnlockLockAttack:
         return {"action": action.strip().lower()}
 
     @staticmethod
-    def execute(runtime: Any, params: dict[str, Any]) -> AttackResult:
+    def execute(
+        runtime: Any,
+        params: dict[str, Any],
+        execution_id: str | None = None,
+    ) -> AttackResult:
         if runtime is None or getattr(runtime, "bcm", None) is None:
             raise RuntimeError("BCM is unavailable; start the SecureEV runtime first.")
         normalized = UnlockLockAttack.validate(params)
@@ -40,7 +44,7 @@ class UnlockLockAttack:
         deliver = getattr(runtime, "deliver_bcm_command", None)
         if not callable(deliver):
             raise RuntimeError("BCM MQTT command receiver is unavailable.")
-        receipt = deliver(normalized["action"])
+        receipt = deliver(normalized["action"], execution_id=execution_id)
         after = bool(bcm.telemetry()["doors_locked"])
         receiver_result = receipt.get("receiver_result") or {}
         door_action = receiver_result.get("carla_door_action")

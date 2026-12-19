@@ -135,8 +135,8 @@ export function MaintenanceHistory({ records = [], auditEvents = [], onRefresh, 
               <span>{formatDateTime(event.timestamp)}</span>
             </div>
             <div className="maintenance-audit-values">
-              <div><span>Before</span><pre>{JSON.stringify(event.before_record, null, 2) || 'null'}</pre></div>
-              <div><span>After</span><pre>{JSON.stringify(event.after_record, null, 2) || 'null'}</pre></div>
+              <div><span>Before</span><RecordSummary record={event.before_record} /></div>
+              <div><span>After</span><RecordSummary record={event.after_record} /></div>
             </div>
           </article>
         ))}</div>
@@ -145,7 +145,7 @@ export function MaintenanceHistory({ records = [], auditEvents = [], onRefresh, 
   );
 }
 
-export function AttackCard({ attack, execution, disabled, onLaunch, onStop, cameraStatus, relatedEvents = [], maintenanceAudit = [] }) {
+export function AttackCard({ attack, execution, disabled, onLaunch, onStop, cameraStatus, relatedEvents = [], idsEvidence = [], idsResponses = [], maintenanceAudit = [] }) {
   const [values, setValues] = React.useState(() => ({ ...attack.defaults }));
   const fields = attack.fields || [];
   const running = execution?.status === 'running';
@@ -162,7 +162,15 @@ export function AttackCard({ attack, execution, disabled, onLaunch, onStop, came
           <h3 className="attack-name">{attack.name}</h3>
           <div className="attack-target">Target: {attack.target}</div>
         </div>
-        <span className={`attack-status status-${execution?.status || 'idle'}`}>{execution?.status || 'ready'}</span>
+        <span className={`attack-status status-${execution?.status || 'idle'}`}>
+          {execution?.status === 'completed'
+            ? 'SCENARIO RAN'
+            : execution?.status === 'blocked'
+              ? 'BLOCKED BY IPS'
+            : execution?.status === 'not_started'
+              ? 'NOT STARTED'
+              : execution?.status || 'ready'}
+        </span>
       </div>
       <p className="attack-description">{attack.shortDescription || attack.description}</p>
       {attack.prerequisite ? <p className="attack-description">{attack.prerequisite} Current camera: {cameraStatus?.attached ? (cameraStatus?.frame_available ? 'enabled and producing frames.' : 'enabled, waiting for frames.') : 'disabled.'}</p> : null}
@@ -204,19 +212,27 @@ export function AttackCard({ attack, execution, disabled, onLaunch, onStop, came
           </div>
           {result?.message || execution.error ? <p className={`attack-message ${execution.status === 'failed' ? 'error' : ''}`}>{result?.message || execution.error}</p> : null}
           {execution.error && result?.message ? <p className="attack-message error">{execution.error}</p> : null}
-          {result?.details ? <AttackResultDetails attackId={attack.attack_id} details={result.details} relatedEvents={relatedEvents} maintenanceAudit={maintenanceAudit} /> : null}
+          {result?.details ? <AttackResultDetails attackId={attack.attack_id} details={result.details} relatedEvents={relatedEvents} idsEvidence={idsEvidence} idsResponses={idsResponses} maintenanceAudit={maintenanceAudit} /> : null}
         </div>
       ) : null}
     </article>
   );
 }
 
-function AttackResultDetails({ attackId, details, relatedEvents, maintenanceAudit }) {
+function AttackResultDetails({ attackId, details, relatedEvents, idsEvidence, idsResponses, maintenanceAudit }) {
   const row = (label, value) => (
-    <div key={label}><span>{label}</span><strong>{formatDetail(value)}</strong></div>
+    <div key={label} className="attack-detail-row"><span>{label}</span><div className="attack-detail-value"><DetailValue value={value} /></div></div>
   );
   let rows = [];
-  switch (attackId) {
+  if (details.ips_action === 'BLOCK') {
+    rows = [
+      ['Protection mode', details.protection_mode],
+      ['IPS decision', details.ips_action],
+      ['Policy rule', details.ips_rule],
+      ['Attack code executed', details.attack_executed],
+      ['Vehicle or ECU state changed', details.state_changed],
+    ];
+  } else switch (attackId) {
     case 'cloud_update':
       rows = [['Execution ID', details.execution_id], ['Package ID', details.package_id], ['Package version', details.package_version], ['Target vehicle', details.target_vehicle], ['Receiver', details.target_ecu], ['Package SHA-256', details.package_hash], ['Generated', details.package_generated], ['Delivered', details.package_delivered], ['Delivery confirmed', details.delivery_confirmed], ['OTA received', details.ota_received], ['Staged', details.staged], ['Signature validation performed', details.signature_validation_performed], ['Signature valid', details.signature_valid], ['Rejection reason', details.rejection_reason], ['BMS received', details.bms_received], ['BMS rejection recorded', details.bms_rejection_recorded], ['Firmware before', details.firmware_before], ['Firmware after', details.firmware_after], ['Final outcome', details.outcome], ['Applied', details.applied], ['Started at', details.started_at], ['Completed at', details.completed_at]];
       break;
@@ -230,13 +246,13 @@ function AttackResultDetails({ attackId, details, relatedEvents, maintenanceAudi
       rows = [['Camera', details.camera_id], ['Attack mode', details.attack_mode], ['Feed state', details.feed_status], ['Frame available', details.frame_available], ['Manipulation applied', details.manipulation_applied], ['Original frame / time', `${details.original_frame_id ?? '—'} / ${details.original_timestamp ?? '—'}`], ['Processed frame / time', `${details.processed_frame_id ?? '—'} / ${details.processed_timestamp ?? '—'}`]];
       break;
     case 'geolocation_spoofing':
-      rows = [['Reported GPS coordinates', details.reported_state_after || details.reported_coordinates], ['CARLA ground-truth coordinates before', details.actual_ground_truth_before?.location || details.actual_ground_truth?.location], ['CARLA ground-truth coordinates after', details.actual_ground_truth_after?.location], ['TCU receiver consumed', details.consumed], ['CARLA position unchanged during injection', details.carla_position_unchanged_during_injection], ['CARLA position modified by attack', details.carla_position_modified], ['Correlated Blue Team evidence', relatedEvents.length ? relatedEvents.map((event) => ({ type: event.event_type || event.type, action: event.action, severity: event.severity, executed: event.executed, reason: event.reason, timestamp: event.timestamp })) : 'No gps_spoofing event timestamped within this execution window']];
+      rows = [['Coordinate input mode', details.coordinate_mode], ['Coordinate input', details.coordinate_input], ['Reported GPS coordinates', details.reported_state_after || details.reported_coordinates], ['CARLA ground-truth coordinates before', details.actual_ground_truth_before?.location || details.actual_ground_truth?.location], ['GPS deviation', details.gps_deviation_m == null ? null : `${Number(details.gps_deviation_m).toFixed(2)} m`], ['IDS detection threshold', details.detection_tolerance_m == null ? null : `${Number(details.detection_tolerance_m).toFixed(2)} m`], ['Expected IDS detection', details.expected_detection], ['CARLA ground-truth coordinates after', details.actual_ground_truth_after?.location], ['TCU receiver consumed', details.consumed], ['CARLA position unchanged during injection', details.carla_position_unchanged_during_injection], ['CARLA position modified by attack', details.carla_position_modified], ['Correlated Blue Team evidence', relatedEvents.length ? relatedEvents.map((event) => [event.event_type || event.type, event.action, event.severity, event.executed === undefined ? null : `Response ${event.executed ? 'executed' : 'not executed'}`, event.reason].filter(Boolean).join(' · ')) : 'No GPS-spoofing event correlated to this execution']];
       break;
     case 'vehicle_flag_charging':
       rows = [['Charging session', details.session_id], ['Manipulated field', details.manipulated_field], ['Original vehicle ID', details.vehicle_id_before], ['Manipulated vehicle ID', details.vehicle_id_after], ['Controller consumed message', details.consumed], ['Vehicle flag', details.vehicle_flag], ['Session status', details.session_status]];
       break;
     case 'self_driving_control':
-      rows = [['Target vehicle', details.target_vehicle], ['Requested controls', details.injected_command], ['Control accepted', details.control_result?.accepted], ['Control result', details.control_result?.reason], ['Duration', `${details.duration_actual_s ?? details.duration_s ?? '—'} s`], ['CARLA ground-truth state changed', groundTruthChanged(details.ground_truth_before, details.ground_truth_after)], ['Ground truth before', details.ground_truth_before], ['Ground truth after', details.ground_truth_after], ['Cleanup succeeded', details.cleanup_succeeded], ['Autonomy restored', details.autonomy_restored], ['Mode restored', details.restored_mode]];
+      rows = [['Target vehicle', details.target_vehicle], ['Requested controls', details.injected_command], ['Control profile', details.control_profile], ['Ramp stages accepted', `${details.control_ramp_steps_applied ?? '—'} / ${details.control_ramp_steps_requested ?? '—'}`], ['Ramp duration', `${details.control_ramp_duration_s ?? '—'} s`], ['Control accepted', details.control_result?.accepted], ['Control result', details.control_result?.reason], ['Duration', `${details.duration_actual_s ?? details.duration_s ?? '—'} s`], ['CARLA ground-truth state changed', groundTruthChanged(details.ground_truth_before, details.ground_truth_after)], ['Ground truth before', details.ground_truth_before], ['Ground truth after', details.ground_truth_after], ['Cleanup succeeded', details.cleanup_succeeded], ['Autonomy restored', details.autonomy_restored], ['Mode restored', details.restored_mode]];
       break;
     case 'maintenance_log_manipulation':
       rows = [['Operation', details.operation], ['Record ID', details.record_id], ['Timestamp', details.timestamp], ['Audit event persisted', maintenancePersistenceStatus(details, maintenanceAudit)], ['Before record', details.before], ['After record', details.after]];
@@ -246,10 +262,102 @@ function AttackResultDetails({ attackId, details, relatedEvents, maintenanceAudi
   }
   return (
     <>
-      <div className="detail-card attack-result-grid">{rows.map(([label, value]) => row(label, value))}</div>
-      <details className="structured-result"><summary>Full structured result</summary><pre>{JSON.stringify(details, null, 2)}</pre></details>
+      <section className="attack-evidence-section">
+        <h4>Execution evidence</h4>
+        <div className="attack-result-grid">{rows.map(([label, value]) => row(label, value))}</div>
+      </section>
+      <section className="blue-team-evidence">
+        <h4>Blue Team</h4>
+        <div className="blue-team-evidence-grid">
+          <EvidenceGroup title="IDS detection" items={idsEvidence} empty="No IDS finding correlated to this execution">
+            {(event) => (
+              <>
+                <span className={`evidence-severity severity-${String(event.severity || 'info').toLowerCase()}`}>{event.detected === false ? 'Review' : 'Detected'}</span>
+                {event.severity ? <span className="evidence-secondary">{humanizeDetailKey(event.severity)} severity</span> : null}
+                <span>{event.reason || (event.detected ? 'Suspicious activity detected' : 'Detection event recorded')}</span>
+                {event.mitigation_status ? <span className="evidence-secondary">Mitigation: {humanizeDetailKey(event.mitigation_status)}</span> : null}
+              </>
+            )}
+          </EvidenceGroup>
+          <EvidenceGroup title="Response actions" items={idsResponses} empty="No response action recorded for this execution">
+            {(event) => (
+              <>
+                <span className={event.executed ? 'detail-positive' : 'detail-negative'}>{event.executed ? 'Executed' : 'Not executed'}</span>
+                <span>{event.action ? humanizeDetailKey(event.action) : 'Response action'}</span>
+                {event.reason ? <span className="evidence-secondary">{event.reason}</span> : null}
+              </>
+            )}
+          </EvidenceGroup>
+        </div>
+      </section>
+      <details className="structured-result"><summary>Technical view · raw result data</summary><pre>{JSON.stringify(details, null, 2)}</pre></details>
     </>
   );
+}
+
+function EvidenceGroup({ title, items, empty, children }) {
+  return (
+    <div className="evidence-group">
+      <h5>{title}</h5>
+      {items.length ? (
+        <ul className="evidence-list">
+          {items.map((item, index) => <li key={item.id || item.timestamp || index}>{children(item)}</li>)}
+        </ul>
+      ) : <p className="evidence-empty">{empty}</p>}
+    </div>
+  );
+}
+
+function RecordSummary({ record }) {
+  if (!record || typeof record !== 'object') return <span className="detail-empty">No record</span>;
+  const fields = [
+    ['Record ID', record.record_id],
+    ['Vehicle', record.vehicle_id],
+    ['Service date', record.service_date],
+    ['Service', record.description],
+    ['Odometer', record.odometer_km == null ? null : `${Number(record.odometer_km).toLocaleString()} km`],
+    ['Status', record.status],
+    ['Notes', record.notes],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== '');
+  return (
+    <dl className="record-summary">
+      {fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd><DetailValue value={value} /></dd></div>)}
+    </dl>
+  );
+}
+
+function DetailValue({ value }) {
+  if (value === undefined || value === null || value === '') return <span className="detail-empty">—</span>;
+  if (typeof value === 'boolean') return <span className={value ? 'detail-positive' : 'detail-negative'}>{value ? 'Yes' : 'No'}</span>;
+  if (Array.isArray(value)) {
+    if (!value.length) return <span className="detail-empty">None</span>;
+    return (
+      <ul className="detail-list">
+        {value.map((item, index) => <li key={index}><DetailValue value={item} /></li>)}
+      </ul>
+    );
+  }
+  if (typeof value === 'object') {
+    const entries = Object.entries(value);
+    if (!entries.length) return <span className="detail-empty">No details</span>;
+    return (
+      <dl className="detail-object">
+        {entries.map(([key, item]) => (
+          <div key={key}>
+            <dt>{humanizeDetailKey(key)}</dt>
+            <dd><DetailValue value={item} /></dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  return <span>{String(value).replaceAll('_', ' ')}</span>;
+}
+
+function humanizeDetailKey(key) {
+  return String(key)
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function groundTruthChanged(before, after) {
@@ -266,11 +374,6 @@ function maintenancePersistenceStatus(details, auditEvents) {
     && event.operation === expected.operation
     && event.timestamp === expected.timestamp);
   return found ? 'Yes; matching event returned by audit read API' : 'Not confirmed by persisted readback';
-}
-
-function formatDetail(value) {
-  if (value === undefined || value === null || value === '') return '—';
-  return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value);
 }
 
 function formatExecutionTime(value) {

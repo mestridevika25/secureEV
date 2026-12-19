@@ -8,9 +8,10 @@ import copy
 import io
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,6 +20,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 
 from backend.runtime import SecureEVRuntime
+from blockchain.events import audit_record_digest, security_event_digest
+from blockchain.worker import BlockchainAnchorWorker
 from red_team.attack_manager import AttackExecutionManager
 from red_team.maintenance_audit import DatabaseMaintenanceAuditAdapter
 from red_team.maintenance_service import MaintenanceLogService
@@ -26,6 +29,7 @@ from red_team.data_integrity_attacks import maintenance_log_manipulation
 from database.db import SessionLocal, init_db
 from database.models import (
     AttackRecord,
+    BlockchainAnchorRecord,
     MaintenanceAuditRecord,
     MaintenanceLogRecord,
     MaintenanceRecord,
@@ -71,6 +75,10 @@ class AttackExecutionRequest(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProtectionModeRequest(BaseModel):
+    mode: Literal["monitor", "enforce"]
+
+
 class AutonomousRequest(BaseModel):
     target_speed_kmh: float = Field(default=28.0, ge=5.0, le=60.0)
 
@@ -81,6 +89,7 @@ class SecureEVService:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.runtime = SecureEVRuntime(event_callback=self.handle_runtime_event)
+        self.blockchain_worker = BlockchainAnchorWorker()
         self.integrity_checker = self.runtime.integrity_checker
         self.attack_manager = AttackExecutionManager(
             event_callback=self.handle_runtime_event,
@@ -147,6 +156,7 @@ class SecureEVService:
                     "severity": row.severity,
                     "executed": row.executed,
                     "reason": row.reason,
+                    "execution_id": row.execution_id,
                 }
                 for row in reversed(responses)
             ]
@@ -169,6 +179,7 @@ class SecureEVService:
         details = row.details or {}
         return {
             "id": row.id,
+            "event_id": details.get("event_id"),
             "timestamp": details.get("timestamp") or time.time(),
             "recorded_at": row.recorded_at.isoformat() if row.recorded_at else None,
             "type": "security_event",
@@ -178,6 +189,7 @@ class SecureEVService:
             "attack_type": row.attack_type,
             "action": row.action,
             "reason": row.reason,
+            "execution_id": details.get("execution_id"),
             "details": details,
         }
 
@@ -189,6 +201,17 @@ class SecureEVService:
 
     def handle_runtime_event(self, event: dict[str, Any]) -> None:
         event_type = event.get("type")
+        if event_type in {
+            "ids_detection",
+            "security_gateway",
+            "telemetry_finding",
+            "telemetry_quarantined",
+            "integrity_finding",
+        }:
+            event = {
+                **event,
+                "event_id": str(event.get("event_id") or uuid.uuid4()),
+            }
         if event_type == "attack_execution":
             execution = dict(event.get("execution") or {})
             with self._lock:
@@ -198,7 +221,7 @@ class SecureEVService:
                 ]
                 self.attack_executions.append(execution)
                 self.attack_executions = self.attack_executions[-50:]
-            if execution.get("status") in {"completed", "failed"}:
+            if execution.get("status") in {"completed", "failed", "blocked"}:
                 self.record_attack({
                     "name": execution.get("attack_id"),
                     "ecu": execution.get("target"),
@@ -216,6 +239,13 @@ class SecureEVService:
             return
         if event_type == "telemetry":
             self.record_telemetry(str(event.get("topic", "")), dict(event.get("payload") or {}))
+            return
+
+        if event_type == "ids_detection":
+            item = {**event, "type": "security_event"}
+            self._append(self.alerts, item)
+            self._append(self.security_events, item)
+            self._persist_security_event(item)
             return
 
         if event_type == "security_gateway":
@@ -330,7 +360,8 @@ class SecureEVService:
         defended = bool(result.get("defended"))
         published = bool(result.get("published"))
         status = (
-            "FAILED" if not published else "BLOCKED_OR_MITIGATED" if defended
+            "BLOCKED_BY_IPS" if result.get("status") == "blocked"
+            else "FAILED" if not published else "BLOCKED_OR_MITIGATED" if defended
             else "DETECTED_MITIGATION_UNCONFIRMED" if detected else "OUTCOME_UNCONFIRMED"
         )
         result["comparison"] = {
@@ -353,6 +384,25 @@ class SecureEVService:
         return result
 
     def launch_attack(self, name: str) -> dict[str, Any]:
+        name = name.strip().lower()
+        if name == "maintenance_log_manipulation":
+            blocked = self.runtime.reject_attack_attempt(name, target="DB")
+            if blocked:
+                reason = str(blocked["decision"]["reason"])
+                return self.add_attack_comparison({
+                    "name": name,
+                    "execution_id": blocked["execution_id"],
+                    "topic": "ips/attack",
+                    "ecu": "DB",
+                    "description": "IPS blocked this controlled scenario before execution.",
+                    "published": False,
+                    "detected": True,
+                    "defended": True,
+                    "status": "blocked",
+                    "defense_reason": reason,
+                    "timestamp": blocked["timestamp"],
+                    "state_changed": False,
+                })
         if name != "maintenance_log_manipulation":
             return self.add_attack_comparison(self.runtime.launch_attack(name))
         with SessionLocal() as db:
@@ -413,29 +463,48 @@ class SecureEVService:
 
     def _persist_security_event(self, event: dict[str, Any]) -> None:
         with SessionLocal() as db:
+            record = SecurityEventRecord(
+                event_type=str(event.get("event_type") or event.get("type") or "security"),
+                severity=str(event.get("severity", "INFO")),
+                ecu=event.get("ecu"),
+                attack_type=event.get("attack_type"),
+                action=event.get("action"),
+                reason=event.get("reason"),
+                details=dict(event),
+            )
+            db.add(record)
+            db.flush()
+            event_id = str(event["event_id"])
             db.add(
-                SecurityEventRecord(
-                    event_type=str(event.get("event_type") or event.get("type") or "security"),
-                    severity=str(event.get("severity", "INFO")),
-                    ecu=event.get("ecu"),
-                    attack_type=event.get("attack_type"),
-                    action=event.get("action"),
-                    reason=event.get("reason"),
-                    details=dict(event),
+                BlockchainAnchorRecord(
+                    event_id=event_id,
+                    source_type="security_event",
+                    security_event_id=record.id,
+                    event_digest=security_event_digest(record, event_id),
                 )
             )
             db.commit()
 
     def _persist_response(self, event: dict[str, Any]) -> None:
         with SessionLocal() as db:
+            record = ResponseRecord(
+                action=str(event.get("action", "unknown")),
+                ecu=str(event.get("ecu", "UNKNOWN")),
+                attack_type=str(event.get("attack_type", "unknown")),
+                severity=str(event.get("severity", "INFO")),
+                executed=bool(event.get("executed")),
+                reason=str(event.get("reason", "")),
+                execution_id=event.get("execution_id"),
+            )
+            db.add(record)
+            db.flush()
+            event_id = str(uuid.uuid4())
             db.add(
-                ResponseRecord(
-                    action=str(event.get("action", "unknown")),
-                    ecu=str(event.get("ecu", "UNKNOWN")),
-                    attack_type=str(event.get("attack_type", "unknown")),
-                    severity=str(event.get("severity", "INFO")),
-                    executed=bool(event.get("executed")),
-                    reason=str(event.get("reason", "")),
+                BlockchainAnchorRecord(
+                    event_id=event_id,
+                    source_type="response",
+                    response_id=record.id,
+                    event_digest=audit_record_digest(record, event_id, "response"),
                 )
             )
             db.commit()
@@ -517,7 +586,9 @@ service = SecureEVService()
 async def lifespan(app: FastAPI):
     init_db()
     service.hydrate_from_db()
+    service.blockchain_worker.start()
     yield
+    service.blockchain_worker.stop()
     if service.runtime.running:
         service.runtime.stop()
 
@@ -565,6 +636,76 @@ def security_alerts(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[s
 @app.get("/security/status")
 def security_status() -> dict[str, Any]:
     return {"risk": service._risk_status(), "runtime": service.runtime.get_runtime_status()}
+
+
+@app.get("/blockchain/status")
+def blockchain_status() -> dict[str, Any]:
+    return service.blockchain_worker.status()
+
+
+@app.get("/blockchain/anchors")
+def blockchain_anchors(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, Any]]:
+    with SessionLocal() as db:
+        rows = list(
+            db.execute(
+                select(BlockchainAnchorRecord, SecurityEventRecord, ResponseRecord)
+                .outerjoin(
+                    SecurityEventRecord,
+                    BlockchainAnchorRecord.security_event_id == SecurityEventRecord.id,
+                )
+                .outerjoin(
+                    ResponseRecord,
+                    BlockchainAnchorRecord.response_id == ResponseRecord.id,
+                )
+                .order_by(BlockchainAnchorRecord.id.desc())
+                .limit(limit)
+            )
+        )
+    anchors = []
+    for anchor, security_event, response in reversed(rows):
+        if anchor.source_type == "security_event" and security_event is not None:
+            event_type = security_event.event_type
+            severity = security_event.severity
+            ecu = security_event.ecu
+            attack_type = security_event.attack_type
+            action = security_event.action
+            execution_id = (security_event.details or {}).get("execution_id")
+        elif anchor.source_type == "response" and response is not None:
+            event_type = "response_action"
+            severity = response.severity
+            ecu = response.ecu
+            attack_type = response.attack_type
+            action = response.action
+            execution_id = response.execution_id
+        else:
+            raise RuntimeError(
+                f"Blockchain outbox row {anchor.id} references an unsupported or missing audit record."
+            )
+        anchors.append({
+            "event_id": anchor.event_id,
+            "digest": anchor.event_digest,
+            "status": anchor.status,
+            "event_type": event_type,
+            "severity": severity,
+            "ecu": ecu,
+            "attack_type": attack_type,
+            "action": action,
+            "execution_id": execution_id,
+            "transaction_hash": anchor.transaction_hash,
+            "block_number": anchor.block_number,
+            "created_at": anchor.created_at.isoformat() if anchor.created_at else None,
+            "anchored_at": anchor.anchored_at.isoformat() if anchor.anchored_at else None,
+            "last_error": anchor.last_error,
+        })
+    return anchors
+
+
+@app.get("/blockchain/anchors/{event_id}/verify")
+def verify_blockchain_anchor(event_id: str) -> dict[str, Any]:
+    try:
+        return service.blockchain_worker.verify(event_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/security/integrity")
@@ -637,6 +778,22 @@ def responses(limit: int = Query(default=50, ge=1, le=200)) -> list[dict[str, An
 @app.get("/runtime/status")
 def runtime_status() -> dict[str, Any]:
     return service.runtime.get_runtime_status()
+
+
+@app.get("/security/protection-mode")
+def protection_mode() -> dict[str, str]:
+    return {"mode": service.runtime.intrusion_prevention.mode}
+
+
+@app.put("/security/protection-mode")
+def set_protection_mode(request: ProtectionModeRequest) -> dict[str, str]:
+    try:
+        mode = service.attack_manager.set_protection_mode(
+            service.runtime, request.mode
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"mode": mode}
 
 
 @app.post("/runtime/start")
@@ -721,7 +878,7 @@ def emergency_brake() -> dict[str, Any]:
 @app.post("/attacks/launch")
 def launch_attack(request: AttackRequest) -> dict[str, Any]:
     try:
-        result = service.runtime.launch_attack(request.name)
+        result = service.launch_attack(request.name)
     except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     service.record_attack(result)
@@ -887,6 +1044,7 @@ def history_responses(limit: int = Query(default=100, ge=1, le=500)) -> list[dic
             "severity": row.severity,
             "executed": row.executed,
             "reason": row.reason,
+            "execution_id": row.execution_id,
         }
         for row in reversed(rows)
     ]

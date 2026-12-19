@@ -5,7 +5,7 @@ Windows development setup
 
 REQUIRED
 - Python 3.10.x
-- CARLA 0.9.16
+- CARLA 0.9.15
 - Mosquitto on localhost:1883
 - Node.js + npm
 
@@ -13,11 +13,12 @@ PROJECT FOLDER
 C:\Users\shrey\Downloads\SecureEV_completed_v6\secureEV
 
 CARLA INSTALLATION
-C:\SecureEV\CARLA\CarlaUE4.exe
+Default: C:\SecureEV\CARLA\CarlaUE4.exe
+Override the folder containing CarlaUE4.exe by setting SECUREEV_CARLA_HOME.
 
 ONE-TIME SETUP
-1. py -3.10 -m venv .venv
-2. .\.venv\Scripts\Activate.ps1
+1. py -3.10 -m venv venv_carla915
+2. .\venv_carla915\Scripts\Activate.ps1
 3. python -m pip install -r requirements.txt
 4. cd frontend
 5. npm install
@@ -27,7 +28,8 @@ ONE-TIME SETUP
 NORMAL STARTUP
 1. Start CARLA manually (recommended for this Windows GPU setup):
 
-    cd /d C:\SecureEV\CARLA
+    $env:SECUREEV_CARLA_HOME = "C:\SecureEV\CARLA"
+    cd $env:SECUREEV_CARLA_HOME
     .\CarlaUE4.exe -quality-level=Low -nosound -windowed -ResX=1024 -ResY=576 -dx11 -carla-rpc-port=2000
 
 2. From the SecureEV project root verify CARLA:
@@ -38,7 +40,7 @@ NORMAL STARTUP
 
     .\scripts\start_all.bat
 
-The application launcher does NOT launch CARLA. This avoids duplicate/stale CARLA processes and lets you verify the simulator before starting the SecureEV runtime.
+The application launcher does NOT launch CARLA. This avoids duplicate/stale CARLA processes and lets you verify the simulator before starting the SecureEV runtime. `start_carla.bat` stops existing CARLA processes before it launches one; do not run it if another CARLA instance should remain open.
 
 DASHBOARD
 http://127.0.0.1:5173
@@ -49,16 +51,16 @@ http://127.0.0.1:8000/docs
 MANUAL CARLA FALLBACK
 If the launcher cannot make CARLA RPC ready, close all CARLA processes and run this manually:
 
-    cd /d C:\SecureEV\CARLA
+    cd $env:SECUREEV_CARLA_HOME
     .\CarlaUE4.exe -quality-level=Low -nosound -windowed -ResX=1024 -ResY=576 -dx11 -carla-rpc-port=2000
 
 Wait until the CARLA window is fully loaded. Then from the SecureEV project root:
 
-    .\.venv\Scripts\Activate.ps1
+    .\venv_carla915\Scripts\Activate.ps1
     python .\scripts\check_carla.py
 
 Expected:
-    CARLA_SERVER_VERSION: 0.9.16
+    CARLA_SERVER_VERSION: 0.9.15
     CARLA_MAP: ...
 
 After that succeeds:
