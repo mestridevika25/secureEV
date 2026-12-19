@@ -1,0 +1,7 @@
+event_type,critical,high,info,total
+firmware_integrity,0,4,0,4
+gateway,0,11,7,18
+ground_truth_validation,7,10,0,17
+ids_detection,2,23,0,25
+maintenance_log_integrity,0,2,0,2
+security_event,0,15,0,15

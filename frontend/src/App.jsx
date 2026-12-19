@@ -33,14 +33,24 @@ const ATTACK_CONFIG = {
     toParameters: (v) => ({ mode: v.mode }),
   },
   geolocation_spoofing: {
-    shortDescription: 'Publish false TCU GPS coordinates while retaining CARLA ground truth.',
+    shortDescription: 'Compare a bounded offset from live CARLA position with the trusted ground truth and IDS threshold.',
     fields: [
-      { name: 'x', label: 'Spoofed X', type: 'number', step: '0.1' },
-      { name: 'y', label: 'Spoofed Y', type: 'number', step: '0.1' },
-      { name: 'z', label: 'Spoofed Z', type: 'number', step: '0.1' },
+      {
+        name: 'coordinate_mode', label: 'Coordinate input', type: 'select',
+        options: [
+          { value: 'offset', label: 'Offset from live CARLA position' },
+          { value: 'absolute', label: 'Absolute world coordinates' },
+        ],
+      },
+      { name: 'x', label: 'X offset (m)', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'offset' } },
+      { name: 'y', label: 'Y offset (m)', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'offset' } },
+      { name: 'z', label: 'Z offset (m)', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'offset' } },
+      { name: 'x', label: 'Reported world X', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'absolute' } },
+      { name: 'y', label: 'Reported world Y', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'absolute' } },
+      { name: 'z', label: 'Reported world Z', type: 'number', step: '0.1', visibleWhen: { key: 'coordinate_mode', value: 'absolute' } },
     ],
-    defaults: { x: 99999, y: -99999, z: 10 },
-    toParameters: (v) => ({ x: v.x, y: v.y, z: v.z }),
+    defaults: { coordinate_mode: 'offset', x: 20, y: -20, z: 0 },
+    toParameters: (v) => ({ coordinate_mode: v.coordinate_mode, x: v.x, y: v.y, z: v.z }),
   },
   vehicle_flag_charging: {
     shortDescription: 'Alter vehicle identity and flag in a local simulated charging session.',
@@ -53,7 +63,7 @@ const ATTACK_CONFIG = {
     toParameters: (v) => ({ session_id: v.session_id, vehicle_id: v.vehicle_id, vehicle_flag: v.vehicle_flag }),
   },
   self_driving_control: {
-    shortDescription: 'Temporarily inject bounded VCU steering, throttle, or brake commands.',
+    shortDescription: 'Apply a short, bounded VCU control ramp; the IDS records each accepted demo execution.',
     supportsStop: true,
     fields: [
       { name: 'throttle', label: 'Throttle', type: 'number', min: 0, max: 0.25, step: 0.01 },
@@ -90,7 +100,7 @@ const ATTACK_CONFIG = {
 const ATTACK_ORDER = Object.keys(ATTACK_CONFIG);
 
 const emptySnapshot = {
-  runtime: { running: false, ecu_status: {}, control_bridge: {}, response: {}, camera: {}, autonomy: { enabled: false, mode: 'MANUAL', target_speed_kmh: 28, next_maneuver: null } },
+  runtime: { running: false, protection_mode: 'monitor', ecu_status: {}, control_bridge: {}, response: {}, camera: {}, autonomy: { enabled: false, mode: 'MANUAL', target_speed_kmh: 28, next_maneuver: null } },
   vehicle: {
     id: 'SEV-001', status: 'OFFLINE', speed_kmh: 0, acceleration_mps2: 0,
     battery_soc: 0, battery_temp: 0, motor_rpm: 0, motor_temp: 0,
@@ -117,6 +127,11 @@ export default function App() {
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [attackExecutions, setAttackExecutions] = useState([]);
   const [attackCatalogue, setAttackCatalogue] = useState([]);
+  const [protectionMode, setProtectionMode] = useState('monitor');
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [blockchainAnchors, setBlockchainAnchors] = useState([]);
+  const [blockchainError, setBlockchainError] = useState('');
+  const [anchorVerifications, setAnchorVerifications] = useState({});
   const [evaluation, setEvaluation] = useState(null);
   const [activeView, setActiveView] = useState('overview');
   const [cameraNonce, setCameraNonce] = useState(Date.now());
@@ -146,6 +161,7 @@ export default function App() {
           try {
             const next = JSON.parse(event.data);
             setSnapshot(next);
+            if (next.runtime?.protection_mode) setProtectionMode(next.runtime.protection_mode);
             if (Array.isArray(next.attack_executions)) setAttackExecutions(next.attack_executions);
             setSpeedHistory((prev) => [...prev, Number(next.vehicle?.speed_kmh || 0)].slice(-HISTORY_LIMIT));
             setBatteryHistory((prev) => [...prev, Number(next.vehicle?.battery_soc || 0)].slice(-HISTORY_LIMIT));
@@ -210,6 +226,13 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    api.getProtectionMode().then((result) => {
+      if (active && (result.mode === 'monitor' || result.mode === 'enforce')) {
+        setProtectionMode(result.mode);
+      }
+    }).catch((error) => {
+      if (active) setMessage(`Could not load IPS mode: ${error.message}`);
+    });
     api.getAttackCatalogue().then((rows) => {
       if (!active || !Array.isArray(rows)) return;
       const seen = new Set();
@@ -223,6 +246,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const loadBlockchainStatus = async () => {
+      try {
+        const [status, anchors] = await Promise.all([
+          api.getBlockchainStatus(),
+          api.getBlockchainAnchors(),
+        ]);
+        if (!active) return;
+        setBlockchainStatus(status);
+        setBlockchainAnchors(Array.isArray(anchors) ? anchors : []);
+        setBlockchainError('');
+      } catch (error) {
+        if (active) setBlockchainError(error.message || 'Blockchain status unavailable.');
+      }
+    };
+    loadBlockchainStatus();
+    const timer = setInterval(loadBlockchainStatus, 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!message) return undefined;
     const timer = setTimeout(() => setMessage(''), 3500);
     return () => clearTimeout(timer);
@@ -233,7 +280,7 @@ export default function App() {
   const risk = snapshot.security?.risk || emptySnapshot.security.risk;
   const alerts = snapshot.security?.alerts || [];
   const ecuStatus = snapshot.ecus || {};
-  const isRunning = Boolean(snapshot.runtime?.running);
+  const runtimeReportedRunning = Boolean(snapshot.runtime?.running);
   const onlineCount = useMemo(() => Object.values(ecuStatus).filter((status) => status === 'ONLINE').length, [ecuStatus]);
   const latestAttack = snapshot.attacks?.[snapshot.attacks.length - 1];
   const latestResponse = snapshot.responses?.[snapshot.responses.length - 1];
@@ -243,6 +290,21 @@ export default function App() {
   const cameraView = snapshot.runtime?.camera?.view || snapshot.runtime?.camera?.camera_id || 'rear';
   const autonomy = snapshot.runtime?.autonomy || { enabled: false, mode: 'MANUAL', target_speed_kmh: patrolSpeed, next_maneuver: null };
   const autonomous = Boolean(autonomy.enabled || vehicle.autonomous_mode);
+  const loopAgeSeconds = (Date.now() / 1000) - Number(snapshot.runtime?.last_loop_time || 0);
+  const groundTruthAgeSeconds = (Date.now() / 1000) - Number(vehicle.ground_truth?.timestamp || 0);
+  const telemetryLive = connected && runtimeReportedRunning
+    && loopAgeSeconds >= 0 && loopAgeSeconds < 3
+    && groundTruthAgeSeconds >= 0 && groundTruthAgeSeconds < 3;
+  const isRunning = telemetryLive;
+  const telemetryStatus = !connected
+    ? 'RECONNECTING'
+    : !runtimeReportedRunning
+      ? 'RUNTIME OFFLINE'
+      : loopAgeSeconds >= 3
+        ? 'RUNTIME STALLED'
+        : groundTruthAgeSeconds >= 3
+          ? 'CARLA DATA STALE'
+          : 'TELEMETRY LIVE';
 
   const action = async (fn, successMessage, refreshCamera = false) => {
     if (busy) return;
@@ -262,6 +324,27 @@ export default function App() {
       setMessage(error.message || 'Request failed');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const changeProtectionMode = (mode) => action(async () => {
+    const result = await api.setProtectionMode(mode);
+    setProtectionMode(result.mode);
+  }, `IPS ${mode} mode enabled.`);
+
+  const verifyLedgerEvent = async (eventId) => {
+    setAnchorVerifications((current) => ({
+      ...current,
+      [eventId]: { status: 'checking' },
+    }));
+    try {
+      const result = await api.verifyBlockchainAnchor(eventId);
+      setAnchorVerifications((current) => ({ ...current, [eventId]: result }));
+    } catch (error) {
+      setAnchorVerifications((current) => ({
+        ...current,
+        [eventId]: { status: 'error', error: error.message },
+      }));
     }
   };
 
@@ -302,10 +385,12 @@ export default function App() {
     try {
       const execution = await api.launchAttackExecution(attack.attack_id, local.parameters);
       setAttackExecutions((current) => [execution, ...current.filter((item) => item.execution_id !== local.execution_id && item.execution_id !== execution.execution_id)].slice(0, HISTORY_LIMIT));
-      setMessage(`${attack.name} execution started.`);
+      setMessage(execution.status === 'blocked'
+        ? `IPS blocked ${attack.name}; no attack code was executed.`
+        : `${attack.name} execution started.`);
     } catch (error) {
-      setAttackExecutions((current) => current.map((item) => item.execution_id === local.execution_id ? { ...item, status: 'failed', error: error.message, finished_at: Date.now() / 1000 } : item));
-      setMessage(error.message || 'Attack request failed');
+      setAttackExecutions((current) => current.map((item) => item.execution_id === local.execution_id ? { ...item, status: 'not_started', error: error.message, finished_at: Date.now() / 1000 } : item));
+      setMessage(`Attack not launched: ${error.message || 'API request failed.'}`);
     }
   };
 
@@ -331,7 +416,9 @@ export default function App() {
           <div><div className="brand-title">SecureEV</div><div className="brand-subtitle">Connected EV security testbed</div></div>
         </div>
         <div className="top-actions">
-          <div className="connection-badge"><StatusDot online={connected} /> WebSocket {connected ? 'LIVE' : 'RECONNECTING'}</div>
+          <div className="connection-badge" title="Requires a connected WebSocket, a healthy runtime loop, and fresh CARLA ground-truth data.">
+            <StatusDot online={telemetryLive} /> {telemetryStatus}
+          </div>
           <div className="vehicle-badge">Vehicle <strong>{vehicle.id}</strong></div>
           <div className={`risk-badge risk-${String(risk.level).toLowerCase()}`}>Risk {risk.score}/100 · {risk.level}</div>
         </div>
@@ -346,6 +433,12 @@ export default function App() {
       {message ? <div className="toast">{message}</div> : null}
 
       <main className="content">
+        {snapshot.runtime?.last_loop_error ? (
+          <div className="runtime-warning" role="status">
+            <strong>Runtime loop error</strong>
+            <span>{snapshot.runtime.last_loop_stage || 'simulation'}: {snapshot.runtime.last_loop_error}</span>
+          </div>
+        ) : null}
         <section className="status-strip">
           <div><span className={`system-state ${isRunning ? 'good' : 'offline'}`}>{isRunning ? 'SYSTEM ONLINE' : 'SYSTEM OFFLINE'}</span></div>
           <div>ECUs online <strong>{onlineCount}/9</strong></div>
@@ -476,7 +569,26 @@ export default function App() {
         {activeView === 'security' ? (
           <section className="security-view">
             <div className="panel">
-              <div className="panel-header"><div><h2>Red Team attack console</h2><p>Controlled attacks against the isolated SecureEV simulation</p></div></div>
+              <div className="panel-header">
+                <div><h2>Red Team attack console</h2><p>Controlled scenarios run in Monitor mode; Enforce mode blocks registered scenarios before execution. “Scenario ran” is not a success verdict.</p></div>
+                <div className="ips-mode-toggle" role="group" aria-label="IPS protection mode">
+                  {['monitor', 'enforce'].map((mode) => (
+                    <button
+                      type="button"
+                      key={mode}
+                      className={protectionMode === mode ? 'ips-mode-button active' : 'ips-mode-button'}
+                      aria-pressed={protectionMode === mode}
+                      disabled={busy || activeAttack}
+                      onClick={() => changeProtectionMode(mode)}
+                    >
+                      {mode === 'monitor' ? 'Monitor' : 'Enforce'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="ips-mode-note">
+                Monitor allows the bounded Red Team demos to run for observation. Enforce blocks those dashboard attempts at the execution boundary, rejects unauthenticated BCM MQTT commands, and validates VCU/BMS/TCU telemetry before accepting it. Existing VCU gateway, charging identity, and OTA integrity checks remain active in both modes.
+              </p>
               <div className="attack-grid">
                 {attackCatalogue.map((entry) => {
                   const config = ATTACK_CONFIG[entry.attack_id];
@@ -487,19 +599,25 @@ export default function App() {
                       ...(snapshot.security?.recent_events || []),
                       ...(snapshot.responses || []),
                     ].filter((event) => {
-                      const timestamp = Number(event.timestamp);
-                      const startedAt = Number(execution.started_at);
-                      const finishedAt = Number(execution.finished_at);
                       return event.attack_type === 'gps_spoofing'
-                        && Number.isFinite(timestamp)
-                        && timestamp >= startedAt
-                        && (!Number.isFinite(finishedAt) || timestamp <= finishedAt);
+                        && event.execution_id === execution.execution_id;
                     })
+                    : [];
+                  const idsEvidence = execution
+                    ? (snapshot.security?.recent_events || []).filter((event) =>
+                      event.event_type === 'ids_detection'
+                      && event.execution_id === execution.execution_id)
+                    : [];
+                  const idsResponses = execution
+                    ? (snapshot.responses || []).filter((event) =>
+                      event.execution_id === execution.execution_id)
                     : [];
                   return <AttackCard key={entry.attack_id} attack={attack}
                     execution={execution}
                     cameraStatus={entry.attack_id === 'dashcam_rear_camera' ? snapshot.runtime?.camera : undefined}
                     relatedEvents={geoEvidence}
+                    idsEvidence={idsEvidence}
+                    idsResponses={idsResponses}
                     maintenanceAudit={entry.attack_id === 'maintenance_log_manipulation' ? maintenanceAudit : undefined}
                     disabled={busy || !isRunning || activeAttack}
                     onLaunch={launchAttack} onStop={stopAttack} />;
@@ -518,6 +636,61 @@ export default function App() {
                   <span className="attack-history-result">{execution.result?.message || execution.error || 'Execution in progress'}</span>
                 </div>
               ))}</div> : <div className="empty-state">No dashboard attack executions yet.</div>}
+            </div>
+            <div className="panel blockchain-panel">
+              <div className="panel-header">
+                <div>
+                  <h2>Blockchain audit anchors</h2>
+                  <p>Security-event hashes are anchored asynchronously; full incident evidence remains in SQLite.</p>
+                </div>
+                <span className={`ledger-chip ${blockchainStatus?.connected ? 'ledger-connected' : ''}`}>
+                  {blockchainStatus?.connected ? 'LOCAL CHAIN CONNECTED' : blockchainStatus?.configured ? 'CHAIN OFFLINE' : 'NOT CONFIGURED'}
+                </span>
+              </div>
+              {blockchainError ? <div className="ledger-error" role="status">{blockchainError}</div> : null}
+              <div className="security-summary">
+                <div className="security-kpi"><span>Chain ID</span><strong>{blockchainStatus?.chain_id ?? '—'}</strong></div>
+                <div className="security-kpi"><span>Pending</span><strong>{blockchainStatus?.counts?.pending ?? 0}</strong></div>
+                <div className="security-kpi"><span>Anchored</span><strong>{blockchainStatus?.counts?.anchored ?? 0}</strong></div>
+                <div className="security-kpi"><span>Needs attention</span><strong>{(blockchainStatus?.counts?.failed ?? 0) + (blockchainStatus?.counts?.integrity_error ?? 0) + (blockchainStatus?.counts?.ledger_mismatch ?? 0)}</strong></div>
+              </div>
+              {blockchainStatus?.last_error ? <p className="ledger-error">{blockchainStatus.last_error}</p> : null}
+              {blockchainAnchors.length ? (
+                <div className="blockchain-anchor-list">
+                  {blockchainAnchors.slice(0, 10).map((anchor) => {
+                    const verification = anchorVerifications[anchor.event_id];
+                    return (
+                      <div className="blockchain-anchor-row" key={anchor.event_id}>
+                        <div className="blockchain-anchor-heading">
+                          <strong>{String(anchor.attack_type || anchor.event_type).replaceAll('_', ' ')}</strong>
+                          <span className={`anchor-status anchor-${anchor.status}`}>{anchor.status.replaceAll('_', ' ')}</span>
+                        </div>
+                        <div className="blockchain-anchor-meta">
+                          <span>{anchor.ecu || 'ECU unavailable'} · {anchor.severity}</span>
+                          <code title={anchor.event_id}>{anchor.event_id.slice(0, 8)}</code>
+                          <span>{anchor.transaction_hash ? `${anchor.transaction_hash.slice(0, 12)}…` : 'No transaction reference yet'}</span>
+                        </div>
+                        {verification ? (
+                          <div className={`anchor-verification ${verification.verified ? 'verified' : ''}`}>
+                            {verification.status === 'checking' ? 'Checking ledger and stored evidence…'
+                              : verification.verified ? 'Verified: database record matches its ledger digest.'
+                                : verification.error || `Verification: ${String(verification.status).replaceAll('_', ' ')}`}
+                          </div>
+                        ) : null}
+                        {anchor.last_error ? <div className="ledger-error">{anchor.last_error}</div> : null}
+                        <button
+                          type="button"
+                          className="btn secondary anchor-verify-button"
+                          disabled={anchor.status !== 'anchored' || verification?.status === 'checking'}
+                          onClick={() => verifyLedgerEvent(anchor.event_id)}
+                        >
+                          Verify record
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : <div className="empty-state">Security events will appear here after the backend records them.</div>}
             </div>
             <div className="two-column">
               <div className="panel"><div className="panel-header"><div><h2>Latest attack</h2><p>Most recently requested scenario</p></div></div>{latestAttack ? <div className="detail-card"><div><span>Name</span><strong>{String(latestAttack.name).replaceAll('_', ' ')}</strong></div><div><span>ECU</span><strong>{latestAttack.ecu || latestAttack.target_ecu}</strong></div><div><span>Status</span><strong>{String(latestAttack.status || (latestAttack.published ? 'published' : 'failed')).toUpperCase()}</strong></div></div> : <div className="empty-state">No attacks recorded.</div>}</div>

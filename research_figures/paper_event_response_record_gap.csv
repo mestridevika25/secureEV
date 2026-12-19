@@ -1,0 +1,7 @@
+sample,event_to_response_record_gap_ms,metric_definition
+Execution 1,12.234,first executed-response recorded_at minus earliest security-event recorded_at
+Execution 2,13.785,first executed-response recorded_at minus earliest security-event recorded_at
+Execution 3,17.017,first executed-response recorded_at minus earliest security-event recorded_at
+Execution 4,43.210,first executed-response recorded_at minus earliest security-event recorded_at
+Execution 5,44.869,first executed-response recorded_at minus earliest security-event recorded_at
+Execution 6,137.809,first executed-response recorded_at minus earliest security-event recorded_at

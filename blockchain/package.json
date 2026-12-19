@@ -1,0 +1,16 @@
+{
+  "name": "secureev-local-ledger",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "node": "node scripts/run-anvil.cjs",
+    "compile": "node scripts/compile.cjs"
+  },
+  "overrides": {
+    "tmp": "0.2.7"
+  },
+  "devDependencies": {
+    "@foundry-rs/anvil": "1.7.1",
+    "solc": "0.8.39"
+  }
+}

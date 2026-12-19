@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="610" viewBox="0 0 1100 610" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV blockchain anchor statuses</title>
+  <desc id="description">Four blockchain anchor rows in the current SQLite database: three anchored and one ledger mismatch.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .label { font-size: 17px; }
+    .value { font-size: 18px; font-weight: 700; }
+    .note { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+  </style>
+  <rect width="1100" height="610" fill="#ffffff"/>
+  <text class="title" x="80" y="58">Blockchain audit-anchor status</text>
+  <text class="subtitle" x="80" y="88">4 records in secureev.db · snapshot inspected 2026-12-19 · counts, not a reliability estimate</text>
+  <g aria-hidden="true">
+    <line class="grid" x1="340" y1="150" x2="340" y2="360"/>
+    <line class="grid" x1="440" y1="150" x2="440" y2="360"/>
+    <line class="grid" x1="540" y1="150" x2="540" y2="360"/>
+    <line class="grid" x1="640" y1="150" x2="640" y2="360"/>
+    <line class="grid" x1="740" y1="150" x2="740" y2="360"/>
+    <line class="grid" x1="840" y1="150" x2="840" y2="360"/>
+  </g>
+  <text class="label" x="315" y="220" text-anchor="end">Anchored</text>
+  <rect x="340" y="184" width="300" height="48" rx="6" fill="#58a58a"/>
+  <text class="value" x="652" y="215">3</text>
+  <text class="label" x="315" y="310" text-anchor="end">Ledger mismatch</text>
+  <rect x="340" y="274" width="100" height="48" rx="6" fill="#c65353"/>
+  <text class="value" x="452" y="305">1</text>
+  <g class="axis" text-anchor="middle">
+    <text x="340" y="385">0</text>
+    <text x="440" y="385">1</text>
+    <text x="540" y="385">2</text>
+    <text x="640" y="385">3</text>
+    <text x="740" y="385">4</text>
+    <text x="840" y="385">5</text>
+  </g>
+  <text class="axis" x="590" y="412" text-anchor="middle">Persisted anchor records</text>
+  <line x1="80" y1="440" x2="1020" y2="440" stroke="#dce3ed"/>
+  <text class="note" x="80" y="470">The mismatch means the configured ledger did not contain the digest recorded for that event.</text>
+  <text class="note" x="80" y="493">Do not count it as verified; a chain reset or contract change is possible but must be confirmed.</text>
+  <text class="note" x="80" y="516">Small demonstration snapshot (n=4); not a blockchain reliability or success-rate benchmark.</text>
+  <text class="note" x="80" y="539">Source: secureev.db blockchain_anchors table; 3 anchored, 1 ledger_mismatch.</text>
+</svg>

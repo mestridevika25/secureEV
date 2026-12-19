@@ -69,7 +69,11 @@ class ECUUpdateThreatAttack:
             attack_id=ATTACK_ID,
             status="completed",
             target=normalized["target_ecu"],
-            message=f"Tampered update metadata changed the simulated {normalized['target_ecu']} receiver state.",
+            message=(
+                f"Tampered update reached the {normalized['target_ecu']} receiver and was rejected."
+                if state.get("update_state") == "rejected"
+                else f"Tampered update changed the simulated {normalized['target_ecu']} receiver state."
+            ),
             details={
                 "update_stage": "ecu_receiver",
                 "target_ecu": normalized["target_ecu"],

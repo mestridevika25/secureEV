@@ -1,0 +1,5 @@
+attack_record_status,count,source_table
+completed,65,attacks
+defended,20,attacks
+failed,12,attacks
+published,6,attacks

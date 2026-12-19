@@ -21,6 +21,7 @@ from time import time
 from typing import Any
 from uuid import uuid4
 
+from blue_team.detection_engine import DetectionEngine
 from red_team.control_injection import AttackScenario, ControlInjectionAttacker
 from red_team.attacks.cloud_update import CloudUpdateAttack
 from red_team.attacks.ecu_update_threat import ECUUpdateThreatAttack
@@ -112,6 +113,7 @@ class AttackExecutionManager:
         self._futures: dict[str, Future] = {}
         self._cancel_events: dict[str, Event] = {}
         self._event_callback = event_callback
+        self._detection_engine = DetectionEngine()
         self._attack_dependencies = {
             attack_id: dict(dependencies)
             for attack_id, dependencies in (attack_dependencies or {}).items()
@@ -133,15 +135,74 @@ class AttackExecutionManager:
         with self._lock:
             if self._active is not None:
                 raise RuntimeError("Another dashboard attack is already running.")
+            ips = getattr(runtime, "intrusion_prevention", None)
+            decision = (
+                ips.inspect_attack_attempt(attack_id)
+                if ips is not None and callable(getattr(ips, "inspect_attack_attempt", None))
+                else None
+            )
             execution_id = str(uuid4())
             record = {
                 "execution_id": execution_id, "attack_id": attack_id,
                 "name": attack.display_name, "target": attack.target,
-                "description": attack.description, "status": "running",
+                "description": attack.description,
+                "status": "blocked" if decision else "running",
                 "started_at": time(), "parameters": normalized,
                 "result": None, "error": None,
             }
             self._executions[execution_id] = record
+            if decision:
+                reason = str(decision["reason"])
+                record.update(
+                    finished_at=time(),
+                    result={
+                        "attack_id": attack_id,
+                        "status": "blocked",
+                        "target": attack.target,
+                        "message": reason,
+                        "details": {
+                            "protection_mode": "enforce",
+                            "ips_action": "BLOCK",
+                            "ips_rule": decision["rule"],
+                            "attack_executed": False,
+                            "state_changed": False,
+                        },
+                    },
+                )
+                self._publish(record)
+                if self._event_callback:
+                    self._event_callback({
+                        "type": "ids_detection",
+                        "event_type": "ids_detection",
+                        "timestamp": record["finished_at"],
+                        "detected": True,
+                        "execution_id": execution_id,
+                        "attack_id": attack_id,
+                        "attack_type": "controlled_attack_attempt",
+                        "ecu": attack.target,
+                        "field": "attack_execution",
+                        "severity": "HIGH",
+                        "reason": reason,
+                        "evidence": {
+                            "ips_rule": decision["rule"],
+                            "attack_executed": False,
+                            "state_changed": False,
+                        },
+                        "mitigation_status": "blocked_by_ips",
+                    })
+                    self._event_callback({
+                        "type": "response_action",
+                        "event_type": "response",
+                        "timestamp": record["finished_at"],
+                        "execution_id": execution_id,
+                        "action": "block_attack",
+                        "ecu": attack.target,
+                        "attack_type": "controlled_attack_attempt",
+                        "severity": "HIGH",
+                        "executed": True,
+                        "reason": reason,
+                    })
+                return dict(record)
             self._active = execution_id
             cancel_event = Event()
             self._cancel_events[execution_id] = cancel_event
@@ -150,6 +211,16 @@ class AttackExecutionManager:
                 self._run, execution_id, attack, runtime, normalized, cancel_event
             )
             return dict(record)
+
+    def set_protection_mode(self, runtime: Any, mode: str) -> str:
+        """Change mode atomically with attack launch and only when idle."""
+        ips = getattr(runtime, "intrusion_prevention", None)
+        if ips is None or not callable(getattr(ips, "set_mode", None)):
+            raise RuntimeError("Runtime IPS controls are unavailable.")
+        with self._lock:
+            if self._active is not None:
+                raise RuntimeError("Stop the active attack before changing IPS mode.")
+            return ips.set_mode(mode)
 
     def _run(
         self,
@@ -164,7 +235,10 @@ class AttackExecutionManager:
             dependencies = self._attack_dependencies.get(attack.attack_id, {})
             if getattr(attack, "supports_cancellation", False):
                 result = attack.execute(context, params, cancel_event=cancel_event, **dependencies).as_dict()
-            elif attack.attack_id == "cloud_update":
+            elif attack.attack_id in {
+                "cloud_update", "geolocation_spoofing", "unlock_lock",
+                "vehicle_flag_charging",
+            }:
                 result = attack.execute(
                     context, params, execution_id=execution_id, **dependencies
                 ).as_dict()
@@ -172,6 +246,23 @@ class AttackExecutionManager:
                 result = attack.execute(context, params, **dependencies).as_dict()
             status = result["status"]
             error = None
+            detector = getattr(runtime, "detection_engine", self._detection_engine)
+            finding = detector.inspect_attack_execution(
+                execution_id, attack.attack_id, result
+            )
+            report_finding = getattr(runtime, "report_ids_finding", None)
+            if finding is not None and callable(report_finding):
+                try:
+                    report_finding(finding)
+                except Exception as exc:
+                    result.setdefault("details", {})["ids_reporting_error"] = str(exc)
+                    self._publish({
+                        "type": "runtime_error",
+                        "stage": "ids_reporting",
+                        "execution_id": execution_id,
+                        "error": str(exc),
+                        "timestamp": time(),
+                    })
         except Exception as exc:
             result, status, error = None, "failed", str(exc)
         with self._lock:
@@ -217,7 +308,7 @@ class AttackExecutionManager:
         there is no worker left to finish them, so presenting them as running
         would be misleading.
         """
-        terminal_statuses = {"completed", "failed"}
+        terminal_statuses = {"completed", "failed", "blocked"}
         with self._lock:
             for saved in records:
                 record = dict(saved)

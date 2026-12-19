@@ -21,7 +21,7 @@ def make_runtime(published=True):
     runtime.state = state
     runtime.charging = ChargingController(state)
     runtime.publisher = RecordingPublisher(published)
-    def publish_charging_session(message):
+    def publish_charging_session(message, execution_id=None):
         topic_published = runtime.publisher.publish(CHARGING_TELEMETRY, message, qos=1)
         if not topic_published:
             return {"published": False, "consumed": False}
@@ -36,7 +36,7 @@ def test_attack_is_registered_and_targets_charging_controller():
     assert VehicleFlagChargingAttack.target == "CHG"
 
 
-def test_attack_publishes_session_and_controller_consumes_authoritative_flag():
+def test_attack_session_identity_is_rejected_without_mutating_controller():
     runtime = make_runtime()
     result = VehicleFlagChargingAttack.execute(runtime, {}).as_dict()
     topic, message, qos = runtime.publisher.messages[0]
@@ -46,15 +46,16 @@ def test_attack_publishes_session_and_controller_consumes_authoritative_flag():
     assert result["details"]["session_id"] == "CHG-SESSION-SIM-001"
     assert result["details"]["manipulated_field"] == "vehicle_id"
     assert result["details"]["vehicle_id_after"] == "SEV-ALTERED-999"
-    assert result["details"]["vehicle_flag"] == "FLAGGED"
-    assert result["details"]["session_status"] == "flagged"
-    assert runtime.charging.vehicle_flag == "FLAGGED"
+    assert result["details"]["vehicle_flag"] == "NORMAL"
+    assert result["details"]["session_status"] == "idle"
+    assert runtime.charging.vehicle_flag == "NORMAL"
     assert topic == CHARGING_TELEMETRY
     assert qos == 1
     assert message["ecu"] == "CHG"
     assert message["data"]["vehicle_flag"] == "FLAGGED"
     assert message["data"]["session_id"] == "CHG-SESSION-SIM-001"
-    assert result["details"]["consumed"] is True
+    assert result["details"]["consumed"] is False
+    assert result["details"]["receiver_result"]["detected"] is True
 
 
 def test_publish_failure_does_not_mutate_authoritative_session():
@@ -88,6 +89,6 @@ def test_manager_executes_attack_and_emits_result_events():
     manager._futures[started["execution_id"]].result(timeout=2)
     completed = manager.status(started["execution_id"])
     assert completed["status"] == "completed"
-    assert completed["result"]["details"]["vehicle_flag"] == "FLAGGED"
+    assert completed["result"]["details"]["vehicle_flag"] == "NORMAL"
     assert [event["execution"]["status"] for event in events] == ["running", "completed"]
     manager._pool.shutdown(wait=True)

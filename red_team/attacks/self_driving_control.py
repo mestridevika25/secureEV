@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from contextlib import nullcontext
 from threading import Event
 from typing import Any
 
@@ -19,6 +20,8 @@ MAX_DURATION_S = 2.0
 MAX_THROTTLE = 0.25
 MAX_BRAKE = 0.35
 MAX_STEER = 0.35
+CONTROL_RAMP_STEPS = 5
+MAX_RAMP_DURATION_S = 0.3
 
 
 class SelfDrivingControlAttack:
@@ -78,11 +81,17 @@ class SelfDrivingControlAttack:
         started = time.monotonic()
         canceled = False
         control_applied = False
+        applied_control_steps = 0
         control_error = None
         cleanup_errors: list[str] = []
         cleanup_warnings: list[str] = []
         cleanup_fallback_used = False
         autonomy_restored = not was_autonomous
+
+        def apply_control(throttle: float, brake: float, steer: float) -> None:
+            operation_lock = getattr(runtime, "_carla_operation_lock", None)
+            with operation_lock if operation_lock is not None else nullcontext():
+                vcu.apply_command(throttle=throttle, brake=brake, steer=steer)
 
         try:
             if cancel_event.is_set():
@@ -91,13 +100,30 @@ class SelfDrivingControlAttack:
                 if was_autonomous:
                     runtime.set_manual_mode()
                 try:
-                    vcu.apply_command(
-                        throttle=control["throttle"],
-                        brake=control["brake"],
-                        steer=control["steer"],
+                    ramp_duration = min(
+                        MAX_RAMP_DURATION_S,
+                        control["duration_s"] * 0.4,
                     )
-                    control_applied = True
-                    canceled = cancel_event.wait(control["duration_s"])
+                    step_interval = ramp_duration / CONTROL_RAMP_STEPS
+                    for step in range(1, CONTROL_RAMP_STEPS + 1):
+                        if cancel_event.is_set():
+                            canceled = True
+                            break
+                        scale = step / CONTROL_RAMP_STEPS
+                        apply_control(
+                            throttle=round(control["throttle"] * scale, 4),
+                            brake=round(control["brake"] * scale, 4),
+                            steer=round(control["steer"] * scale, 4),
+                        )
+                        control_applied = True
+                        applied_control_steps += 1
+                        if step < CONTROL_RAMP_STEPS and cancel_event.wait(step_interval):
+                            canceled = True
+                            break
+                    if not canceled and control_applied:
+                        canceled = cancel_event.wait(
+                            max(0.0, control["duration_s"] - ramp_duration)
+                        )
                 except Exception as exc:
                     control_error = str(exc)
         except Exception as exc:
@@ -106,12 +132,14 @@ class SelfDrivingControlAttack:
             # Always neutralize the VCU command. In manual mode, restoring an
             # earlier non-zero control would leave residual attack input active.
             try:
-                vcu.apply_command(throttle=0.0, brake=0.0, steer=0.0)
+                apply_control(throttle=0.0, brake=0.0, steer=0.0)
             except Exception as exc:
                 cleanup_warnings.append(f"VCU neutral command failed: {exc}")
                 try:
-                    bridge.apply_control(throttle=0.0, brake=0.0, steer=0.0)
-                    vcu.throttle = vcu.brake = vcu.steer = 0.0
+                    operation_lock = getattr(runtime, "_carla_operation_lock", None)
+                    with operation_lock if operation_lock is not None else nullcontext():
+                        bridge.apply_control(throttle=0.0, brake=0.0, steer=0.0)
+                        vcu.throttle = vcu.brake = vcu.steer = 0.0
                     cleanup_fallback_used = True
                 except Exception as fallback_exc:
                     cleanup_errors.append(f"CARLA bridge neutral fallback failed: {fallback_exc}")
@@ -162,6 +190,12 @@ class SelfDrivingControlAttack:
                     "brake": control["brake"],
                     "steer": control["steer"],
                 },
+                "control_profile": "linear_ramp",
+                "control_ramp_steps_applied": applied_control_steps,
+                "control_ramp_steps_requested": CONTROL_RAMP_STEPS,
+                "control_ramp_duration_s": round(
+                    min(MAX_RAMP_DURATION_S, control["duration_s"] * 0.4), 3
+                ),
                 "control_result": {
                     "accepted": control_applied,
                     "reason": control_error,

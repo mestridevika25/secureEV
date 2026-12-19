@@ -19,7 +19,7 @@ def main() -> int:
 
     print(f"CARLA_SERVER_VERSION: {version}")
     print(f"CARLA_MAP: {map_name}")
-    return 0 if str(version).strip() == "0.9.16" else 2
+    return 0 if str(version).strip() == "0.9.15" else 2
 
 
 if __name__ == "__main__":

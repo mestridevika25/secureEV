@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV benchmark metrics evidence status</title>
+  <desc id="description">Detection accuracy, prevention rate, false-positive rate, and response latency are not established by the current logs. Six execution IDs have both security-event and response-record timestamps, allowing only an exploratory persistence-gap proxy.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 30px; font-weight: 700; }
+    .subtitle { font-size: 16px; fill: #526078; }
+    .metric { font-size: 19px; font-weight: 700; }
+    .value { font-size: 23px; font-weight: 700; fill: #9a5a16; }
+    .why { font-size: 14px; fill: #526078; }
+    .note { font-size: 14px; fill: #526078; }
+  </style>
+  <rect width="1200" height="760" fill="#ffffff"/>
+  <text class="title" x="70" y="62">Security benchmark metrics: evidence status</text>
+  <text class="subtitle" x="70" y="94">Current project logs do not establish benchmark rates; missing values are intentionally not estimated.</text>
+
+  <rect x="70" y="145" width="510" height="205" rx="14" fill="#f7f9fc" stroke="#b7c1ce" stroke-width="2"/>
+  <text class="metric" x="100" y="190">Detection accuracy</text>
+  <text class="value" x="100" y="235">NOT MEASURED</text>
+  <text class="why" x="100" y="275">Requires labeled benign and attack trials,</text>
+  <text class="why" x="100" y="298">including true/false positives and negatives.</text>
+
+  <rect x="620" y="145" width="510" height="205" rx="14" fill="#f7f9fc" stroke="#b7c1ce" stroke-width="2"/>
+  <text class="metric" x="650" y="190">IPS prevention rate</text>
+  <text class="value" x="650" y="235">NOT MEASURED</text>
+  <text class="why" x="650" y="275">Requires a denominator of controlled attack</text>
+  <text class="why" x="650" y="298">trials and confirmed blocked-before-effect outcomes.</text>
+
+  <rect x="70" y="390" width="510" height="205" rx="14" fill="#f7f9fc" stroke="#b7c1ce" stroke-width="2"/>
+  <text class="metric" x="100" y="435">False-positive rate</text>
+  <text class="value" x="100" y="480">NOT MEASURED</text>
+  <text class="why" x="100" y="520">Requires labeled benign trials and counts of</text>
+  <text class="why" x="100" y="543">benign events incorrectly flagged as threats.</text>
+
+  <rect x="620" y="390" width="510" height="205" rx="14" fill="#fff8ed" stroke="#dda843" stroke-width="2"/>
+  <text class="metric" x="650" y="435">Response latency</text>
+  <text class="value" x="650" y="480">NOT INSTRUMENTED</text>
+  <text class="why" x="650" y="520">Six event-to-response record timestamp gaps</text>
+  <text class="why" x="650" y="543">exist; this is a persistence-gap proxy only.</text>
+
+  <line x1="70" y1="635" x2="1130" y2="635" stroke="#dce3ed" stroke-width="2"/>
+  <text class="note" x="70" y="670">Do not interpret “completed” attack records or alert totals as detection/prevention rates.</text>
+  <text class="note" x="70" y="696">Collect repeatable, labeled trials and action timestamps before reporting benchmark metrics.</text>
+  <text class="note" x="70" y="722">Source: SecureEV SQLite logs and current evaluation instrumentation, inspected 2026-12-19.</text>
+</svg>

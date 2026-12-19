@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title description">
+  <title id="title">SecureEV persisted security events by category and severity</title>
+  <desc id="description">Stacked bars for 81 SQLite security-event rows: firmware integrity 4 high; gateway 11 high and 7 informational; ground-truth validation 7 critical and 10 high; IDS detection 2 critical and 23 high; maintenance-log integrity 2 high; general security events 15 high.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .label { font-size: 15px; }
+    .value { font-size: 14px; font-weight: 700; }
+    .note { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+  </style>
+  <rect width="1200" height="760" fill="#ffffff"/>
+  <text class="title" x="80" y="58">Persisted security events by category and severity</text>
+  <text class="subtitle" x="80" y="88">81 SQLite rows · snapshot inspected 2026-12-19 · stacked by stored severity</text>
+
+  <g aria-hidden="true">
+    <line class="grid" x1="400" y1="150" x2="400" y2="565"/>
+    <line class="grid" x1="500" y1="150" x2="500" y2="565"/>
+    <line class="grid" x1="600" y1="150" x2="600" y2="565"/>
+    <line class="grid" x1="700" y1="150" x2="700" y2="565"/>
+    <line class="grid" x1="800" y1="150" x2="800" y2="565"/>
+    <line class="grid" x1="900" y1="150" x2="900" y2="565"/>
+  </g>
+
+  <text class="label" x="380" y="193" text-anchor="end">Firmware integrity</text>
+  <rect x="400" y="169" width="80" height="32" rx="4" fill="#3478b5"/>
+  <text class="value" x="490" y="190">4</text>
+
+  <text class="label" x="380" y="253" text-anchor="end">Gateway</text>
+  <rect x="400" y="229" width="220" height="32" rx="4" fill="#3478b5"/>
+  <rect x="620" y="229" width="140" height="32" fill="#98a5b5"/>
+  <text class="value" x="770" y="250">18</text>
+
+  <text class="label" x="380" y="313" text-anchor="end">Ground-truth validation</text>
+  <rect x="400" y="289" width="140" height="32" rx="4" fill="#c65353"/>
+  <rect x="540" y="289" width="200" height="32" fill="#3478b5"/>
+  <text class="value" x="750" y="310">17</text>
+
+  <text class="label" x="380" y="373" text-anchor="end">IDS detection</text>
+  <rect x="400" y="349" width="40" height="32" rx="4" fill="#c65353"/>
+  <rect x="440" y="349" width="460" height="32" fill="#3478b5"/>
+  <text class="value" x="910" y="370">25</text>
+
+  <text class="label" x="380" y="433" text-anchor="end">Maintenance-log integrity</text>
+  <rect x="400" y="409" width="40" height="32" rx="4" fill="#3478b5"/>
+  <text class="value" x="450" y="430">2</text>
+
+  <text class="label" x="380" y="493" text-anchor="end">General security event</text>
+  <rect x="400" y="469" width="300" height="32" rx="4" fill="#3478b5"/>
+  <text class="value" x="710" y="490">15</text>
+
+  <g class="axis" text-anchor="middle">
+    <text x="400" y="590">0</text>
+    <text x="500" y="590">5</text>
+    <text x="600" y="590">10</text>
+    <text x="700" y="590">15</text>
+    <text x="800" y="590">20</text>
+    <text x="900" y="590">25</text>
+  </g>
+  <text class="axis" x="650" y="616" text-anchor="middle">Persisted event rows</text>
+
+  <rect x="400" y="645" width="16" height="16" rx="2" fill="#c65353"/>
+  <text class="axis" x="424" y="658">Critical</text>
+  <rect x="505" y="645" width="16" height="16" rx="2" fill="#3478b5"/>
+  <text class="axis" x="529" y="658">High</text>
+  <rect x="600" y="645" width="16" height="16" rx="2" fill="#98a5b5"/>
+  <text class="axis" x="624" y="658">Info</text>
+  <text class="note" x="80" y="700">Counts are event rows, not unique attacks; multiple events may arise from one scenario. Not an IDS accuracy or false-positive benchmark.</text>
+  <text class="note" x="80" y="722">Source: secureev.db security_events table. Rows span 2026-10-25 to 2026-12-19.</text>
+</svg>

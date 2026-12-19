@@ -151,7 +151,9 @@ class BMS(BaseECU):
                              package_data: bytes, ota_result: dict) -> dict:
         """Record BMS-side processing of the package after OTA validation."""
         result = self.receive_firmware_update(
-            version=version, package_data=package_data, package_integrity="tampered",
+            version=version,
+            package_data=package_data,
+            package_integrity="valid" if ota_result["accepted"] else "tampered",
             ota_accepted=bool(ota_result["accepted"]),
         )
         result.update({

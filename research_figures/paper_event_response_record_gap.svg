@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title description">
+  <title id="title">Exploratory event-to-response record timestamp gaps</title>
+  <desc id="description">Six linked executions have gaps between persisted security-event timestamps and first executed-response record timestamps of 12.234, 13.785, 17.017, 43.210, 44.869, and 137.809 milliseconds. Median 30.114 milliseconds. These are persistence timestamp gaps, not measured response execution latency.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; fill: #172033; }
+    .title { font-size: 28px; font-weight: 700; }
+    .subtitle { font-size: 15px; fill: #526078; }
+    .axis { font-size: 13px; fill: #526078; }
+    .row { font-size: 15px; }
+    .note { font-size: 13px; fill: #526078; }
+    .grid { stroke: #dce3ed; stroke-width: 1; }
+    .median { stroke: #c65353; stroke-width: 2.5; stroke-dasharray: 8 6; }
+  </style>
+  <rect width="1200" height="760" fill="#ffffff"/>
+  <text class="title" x="80" y="58">Event-to-response record timestamp gaps</text>
+  <text class="subtitle" x="80" y="88">Exploratory proxy only · 6 executions with correlated persisted records · milliseconds</text>
+
+  <g aria-hidden="true">
+    <line class="grid" x1="200" y1="160" x2="200" y2="585"/>
+    <line class="grid" x1="420" y1="160" x2="420" y2="585"/>
+    <line class="grid" x1="640" y1="160" x2="640" y2="585"/>
+    <line class="grid" x1="860" y1="160" x2="860" y2="585"/>
+    <line class="grid" x1="1080" y1="160" x2="1080" y2="585"/>
+  </g>
+  <line class="median" x1="365.63" y1="150" x2="365.63" y2="585"/>
+  <text x="378" y="153" font-size="13" fill="#a33b3b">Median 30.114 ms</text>
+
+  <text class="row" x="170" y="220" text-anchor="end">Execution 1</text>
+  <line x1="200" y1="215" x2="267.29" y2="215" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="267.29" cy="215" r="8" fill="#3478b5"/>
+  <text class="row" x="283" y="220">12.234</text>
+
+  <text class="row" x="170" y="285" text-anchor="end">Execution 2</text>
+  <line x1="200" y1="280" x2="275.82" y2="280" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="275.82" cy="280" r="8" fill="#3478b5"/>
+  <text class="row" x="292" y="285">13.785</text>
+
+  <text class="row" x="170" y="350" text-anchor="end">Execution 3</text>
+  <line x1="200" y1="345" x2="293.88" y2="345" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="293.88" cy="345" r="8" fill="#3478b5"/>
+  <text class="row" x="310" y="350">17.017</text>
+
+  <text class="row" x="170" y="415" text-anchor="end">Execution 4</text>
+  <line x1="200" y1="410" x2="437.76" y2="410" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="437.76" cy="410" r="8" fill="#3478b5"/>
+  <text class="row" x="454" y="415">43.210</text>
+
+  <text class="row" x="170" y="480" text-anchor="end">Execution 5</text>
+  <line x1="200" y1="475" x2="446.78" y2="475" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="446.78" cy="475" r="8" fill="#3478b5"/>
+  <text class="row" x="463" y="480">44.869</text>
+
+  <text class="row" x="170" y="545" text-anchor="end">Execution 6</text>
+  <line x1="200" y1="540" x2="958.95" y2="540" stroke="#3478b5" stroke-width="5"/>
+  <circle cx="958.95" cy="540" r="8" fill="#3478b5"/>
+  <text class="row" x="976" y="545">137.809</text>
+
+  <g class="axis" text-anchor="middle">
+    <text x="200" y="612">0</text>
+    <text x="420" y="612">40</text>
+    <text x="640" y="612">80</text>
+    <text x="860" y="612">120</text>
+    <text x="1080" y="612">160</text>
+  </g>
+  <text class="axis" x="640" y="640" text-anchor="middle">Time between persisted security-event record and first executed-response record (ms)</text>
+  <line x1="80" y1="660" x2="1120" y2="660" stroke="#dce3ed"/>
+  <text class="note" x="80" y="685">This measures database record timestamp separation, not when detection or mitigation physically occurred.</text>
+  <text class="note" x="80" y="707">Small, historical, correlated sample (n=6); do not report as benchmark response latency.</text>
+  <text class="note" x="80" y="729">Source: secureev.db security_events and responses; executions matched by execution_id.</text>
+</svg>

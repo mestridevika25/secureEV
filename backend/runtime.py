@@ -13,7 +13,9 @@ import time
 import uuid
 from typing import Any, Callable, Iterator
 
+from blue_team.detection_engine import DetectionEngine, IDSFinding
 from blue_team.ground_truth_validator import GroundTruthValidator
+from blue_team.intrusion_prevention import IntrusionPreventionSystem
 from blue_team.integrity_checker import IntegrityChecker
 from blue_team.response_engine import ResponseEngine
 from blue_team.runtime_response import RuntimeResponseCoordinator
@@ -77,6 +79,17 @@ UNAUTHORIZED_ACCELERATION_MAX_KMH = min(
 UNAUTHORIZED_ACCELERATION_DURATION_SECONDS = min(
     3.0, max(0.5, float(os.getenv("SECUREEV_ATTACK_DURATION_SECONDS", "3")))
 )
+LEGACY_ATTACK_IDS = {
+    "gps_spoofing",
+    "speed_spoofing",
+    "battery_soc_spoofing",
+    "unauthorized_acceleration",
+    "out_of_range_control",
+    "unauthorized_command",
+    "replay_control",
+    "cloud_update_attack",
+    "ecu_update_attack",
+}
 
 
 class SecureEVRuntime:
@@ -92,6 +105,7 @@ class SecureEVRuntime:
         self._attack_condition = threading.Condition()
         self._receiver_lock = threading.RLock()
         self._receiver_waiters: dict[str, tuple[threading.Event, dict[str, Any] | None]] = {}
+        self._attack_execution_by_message_id: dict[str, str] = {}
         self._telemetry_outcomes: dict[str, dict[str, Any]] = {}
         self._control_outcomes: dict[str, dict[str, Any]] = {}
         self._stop_event = threading.Event()
@@ -107,6 +121,8 @@ class SecureEVRuntime:
         self.start_error: str | None = None
         self.started_at: float | None = None
         self.last_loop_time: float | None = None
+        self.last_loop_stage: str | None = None
+        self.last_loop_error: str | None = None
 
         self.bridge: CarlaBridge | None = None
         self.cloud_update_source = LocalCloudUpdateSource()
@@ -136,6 +152,8 @@ class SecureEVRuntime:
         self.response_engine: ResponseEngine | None = None
         self.runtime_response: RuntimeResponseCoordinator | None = None
         self.ground_truth_validator = GroundTruthValidator()
+        self.detection_engine = DetectionEngine()
+        self.intrusion_prevention = IntrusionPreventionSystem()
         firmware_key = os.getenv("SECUREEV_FIRMWARE_SIGNING_KEY")
         self.integrity_checker = IntegrityChecker(
             firmware_key.encode("utf-8") if firmware_key else None
@@ -150,6 +168,9 @@ class SecureEVRuntime:
             if self.running:
                 return True, "SecureEV runtime is already running."
             self.start_error = None
+            self.last_loop_time = None
+            self.last_loop_stage = None
+            self.last_loop_error = None
             self.camera_enabled = CAMERA_ENABLED_BY_DEFAULT
             self._stop_event.clear()
             self._quarantine_reported.clear()
@@ -307,6 +328,66 @@ class SecureEVRuntime:
                 self.start_error = str(exc)
             return False, str(exc)
 
+    def set_protection_mode(self, mode: str) -> str:
+        """Set IPS enforcement mode without resetting it on runtime restart."""
+        return self.intrusion_prevention.set_mode(mode)
+
+    def reject_attack_attempt(
+        self,
+        attack_id: str,
+        *,
+        target: str,
+        execution_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Record and block an allowlisted scenario before it can have effects."""
+        decision = self.intrusion_prevention.inspect_attack_attempt(attack_id)
+        if decision is None:
+            return None
+
+        timestamp = time.time()
+        execution_id = execution_id or f"ips-{uuid.uuid4()}"
+        reason = str(decision["reason"])
+        self._emit(
+            {
+                "type": "ids_detection",
+                "event_type": "ids_detection",
+                "timestamp": timestamp,
+                "detected": True,
+                "execution_id": execution_id,
+                "attack_id": attack_id,
+                "attack_type": "controlled_attack_attempt",
+                "ecu": target,
+                "field": "attack_execution",
+                "severity": "HIGH",
+                "reason": reason,
+                "evidence": {
+                    "ips_rule": decision["rule"],
+                    "attack_executed": False,
+                    "state_changed": False,
+                },
+                "mitigation_status": "blocked_by_ips",
+            }
+        )
+        self._emit(
+            {
+                "type": "response_action",
+                "event_type": "response",
+                "timestamp": timestamp,
+                "execution_id": execution_id,
+                "action": "block_attack",
+                "ecu": target,
+                "attack_type": "controlled_attack_attempt",
+                "severity": "HIGH",
+                "executed": True,
+                "reason": reason,
+            }
+        )
+        return {
+            "decision": decision,
+            "execution_id": execution_id,
+            "timestamp": timestamp,
+        }
+
     def stop(self) -> tuple[bool, str]:
         with self._lock:
             if not self.running:
@@ -403,6 +484,7 @@ class SecureEVRuntime:
             started = time.monotonic()
             try:
                 now = time.monotonic()
+                self.last_loop_stage = "command_processing"
 
                 # Process newly-arrived commands on every high-rate loop so
                 # dashboard controls remain responsive.
@@ -417,7 +499,9 @@ class SecureEVRuntime:
 
                 # Digital-twin ECU updates and MQTT telemetry remain at 10 Hz.
                 if now >= next_twin_tick:
-                    telemetry = self.manager.tick()
+                    self.last_loop_stage = "digital_twin_tick"
+                    with self._carla_operation_lock:
+                        telemetry = self.manager.tick()
                     next_twin_tick += twin_interval
                     if next_twin_tick <= now:
                         next_twin_tick = now + twin_interval
@@ -427,6 +511,7 @@ class SecureEVRuntime:
                         if topic is None:
                             continue
                         try:
+                            self.last_loop_stage = f"telemetry_publish:{ecu_id}"
                             if (
                                 ecu_id == "VCU"
                                 and self._speed_spoof_until > time.monotonic()
@@ -453,6 +538,7 @@ class SecureEVRuntime:
                 # The spectator camera is updated much more frequently than
                 # the ECU loop, and CarlaBridge applies frame-rate-independent
                 # damping to make the third-person view smooth.
+                self.last_loop_stage = "spectator_follow"
                 with self._carla_operation_lock:
                     if self.bridge is not None and self.bridge.vehicle is not None:
                         self.bridge.follow_vehicle(
@@ -463,11 +549,14 @@ class SecureEVRuntime:
                         )
 
                 self.last_loop_time = time.time()
+                self.last_loop_stage = None
+                self.last_loop_error = None
             except Exception as exc:
+                self.last_loop_error = str(exc)
                 self._emit(
                     {
                         "type": "runtime_error",
-                        "stage": "simulation_loop",
+                        "stage": self.last_loop_stage or "simulation_loop",
                         "error": str(exc),
                         "timestamp": time.time(),
                     }
@@ -484,7 +573,194 @@ class SecureEVRuntime:
         except Exception:
             pass
 
+    def report_ids_finding(self, finding: IDSFinding) -> None:
+        """Publish a correlated IDS finding and reuse supported responses."""
+        existing_outcome = self._telemetry_outcomes.get(str(finding.message_id))
+        already_mitigated = bool(
+            finding.attack_type == "gps_spoofing"
+            and existing_outcome
+            and existing_outcome.get("detected")
+        )
+        evidence = finding.evidence
+        already_mitigated = already_mitigated or bool(
+            (finding.attack_type == "tampered_cloud_update"
+             and evidence.get("firmware_unchanged")
+             and evidence.get("outcome") == "REJECTED")
+            or (finding.attack_type == "tampered_ecu_update"
+                and evidence.get("update_rejected"))
+            or (finding.attack_type == "charging_identity_spoofing"
+                and not evidence.get("receiver_consumed"))
+        )
+        self._emit(
+            {
+                "type": "ids_detection",
+                "event_type": "ids_detection",
+                "timestamp": time.time(),
+                "detected": True,
+                "execution_id": finding.execution_id,
+                "message_id": finding.message_id,
+                "attack_id": finding.attack_id,
+                "attack_type": finding.attack_type,
+                "ecu": finding.ecu,
+                "field": finding.field,
+                "severity": finding.severity,
+                "reason": finding.reason,
+                "evidence": finding.evidence,
+                "mitigation_status": (
+                    "handled_by_existing_defense" if already_mitigated
+                    else "response_pending" if finding.response_supported
+                    else "alert_only"
+                ),
+            }
+        )
+
+        if (
+            already_mitigated
+            or not finding.response_supported
+            or self.runtime_response is None
+        ):
+            return
+
+        result = self.runtime_response.handle_finding(finding)
+        for action in result.actions:
+            if action.action == "emergency_brake":
+                self._enter_safe_stop()
+            self._emit(
+                {
+                    "type": "response_action",
+                    "event_type": "response",
+                    "timestamp": action.timestamp,
+                    "execution_id": finding.execution_id,
+                    "message_id": finding.message_id,
+                    "action": action.action,
+                    "ecu": action.ecu,
+                    "attack_type": action.attack_type,
+                    "severity": action.severity,
+                    "executed": action.executed,
+                    "reason": action.reason,
+                }
+            )
+
     def _on_telemetry_message(self, topic: str, payload: dict[str, Any]) -> None:
+        message_id = payload.get("message_id")
+        with self._receiver_lock:
+            execution_id = self._attack_execution_by_message_id.get(str(message_id))
+
+        ecu = str(payload.get("ecu", "")).upper()
+        prevalidated_finding = None
+        prevalidated_ground_truth = None
+
+        if self.intrusion_prevention.enforcing and topic == BCM_COMMAND:
+            data = payload.get("data")
+            command = data.get("command") if isinstance(data, dict) else None
+            self._reject_ips_input(
+                attack_id="unlock_lock",
+                attack_type="unauthorized_bcm_command",
+                ecu="BCM",
+                field="door_lock_state",
+                severity="HIGH",
+                reason="IPS rejected a BCM command because this MQTT path has no authenticated command identity.",
+                message_id=message_id,
+                execution_id=execution_id,
+                evidence={
+                    "command": command,
+                    "receiver_processed": False,
+                    "state_changed": False,
+                },
+                response_action="reject_command",
+            )
+            return
+
+        if self.intrusion_prevention.enforcing and ecu in VALIDATED_TELEMETRY_ECUS:
+            prevalidated_ground_truth = self.get_ground_truth()
+            trusted_soc = self.state.battery_soc if self.state is not None else None
+            if ecu in {"VCU", "TCU"} and prevalidated_ground_truth is None:
+                self._reject_ips_input(
+                    attack_id="network_telemetry",
+                    attack_type="ground_truth_unavailable",
+                    ecu=ecu,
+                    field="telemetry",
+                    severity="HIGH",
+                    reason="IPS rejected telemetry because trusted CARLA ground truth is unavailable.",
+                    message_id=message_id,
+                    execution_id=execution_id,
+                    evidence={"receiver_processed": False, "state_changed": False},
+                    response_action="reject_telemetry",
+                )
+                return
+            try:
+                prevalidated_finding = self.ground_truth_validator.validate_message(
+                    topic,
+                    payload,
+                    carla_ground_truth=prevalidated_ground_truth,
+                    trusted_battery_soc=trusted_soc,
+                )
+            except (TypeError, ValueError) as exc:
+                self._reject_ips_input(
+                    attack_id="network_telemetry",
+                    attack_type="invalid_telemetry",
+                    ecu=ecu,
+                    field="telemetry",
+                    severity="HIGH",
+                    reason=f"IPS rejected telemetry it could not validate: {exc}",
+                    message_id=message_id,
+                    execution_id=execution_id,
+                    evidence={"receiver_processed": False, "state_changed": False},
+                    response_action="reject_telemetry",
+                )
+                return
+            if prevalidated_finding.detected:
+                attack_id = (
+                    "geolocation_spoofing"
+                    if prevalidated_finding.field == "reported_gps"
+                    else "network_telemetry"
+                )
+                self._reject_ips_input(
+                    attack_id=attack_id,
+                    attack_type=prevalidated_finding.attack_type,
+                    ecu=prevalidated_finding.ecu,
+                    field=prevalidated_finding.field,
+                    severity=prevalidated_finding.severity,
+                    reason=prevalidated_finding.reason,
+                    message_id=message_id,
+                    execution_id=execution_id,
+                    evidence={
+                        "actual_value": prevalidated_finding.actual_value,
+                        "reported_value": prevalidated_finding.reported_value,
+                        "deviation": prevalidated_finding.deviation,
+                        "tolerance": prevalidated_finding.tolerance,
+                        "receiver_processed": False,
+                        "state_changed": False,
+                    },
+                    response_action="reject_telemetry",
+                )
+                return
+
+        if self.response_engine is not None and not self.response_engine.is_ecu_trusted(ecu):
+            if ecu not in self._quarantine_reported:
+                self._quarantine_reported.add(ecu)
+                self._emit(
+                    {
+                        "type": "telemetry_quarantined",
+                        "ecu": ecu,
+                        "topic": topic,
+                        "message_id": message_id,
+                        "execution_id": execution_id,
+                        "reason": "ECU is isolated after a confirmed integrity finding",
+                        "timestamp": time.time(),
+                    }
+                )
+            if isinstance(message_id, str):
+                self._ack_receiver_message(
+                    message_id,
+                    {
+                        "message_id": message_id,
+                        "processed": False,
+                        "reason": "ECU is isolated after a confirmed integrity finding",
+                    },
+                )
+            return
+
         receiver_result = None
         if topic == BCM_COMMAND and self.bcm is not None:
             receiver_result = self.bcm.consume_command(payload)
@@ -495,20 +771,33 @@ class SecureEVRuntime:
         if receiver_result and receiver_result.get("message_id"):
             self._ack_receiver_message(receiver_result["message_id"], receiver_result)
 
-        ecu = str(payload.get("ecu", "")).upper()
-        if self.response_engine is not None and not self.response_engine.is_ecu_trusted(ecu):
-            if ecu not in self._quarantine_reported:
-                self._quarantine_reported.add(ecu)
-                self._emit(
-                    {
-                        "type": "telemetry_quarantined",
-                        "ecu": ecu,
-                        "topic": topic,
-                        "message_id": payload.get("message_id"),
-                        "reason": "ECU is isolated after a confirmed integrity finding",
-                        "timestamp": time.time(),
-                    }
-                )
+        if receiver_result and receiver_result.get("detected"):
+            message_data = payload.get("data")
+            self._emit(
+                {
+                    "type": "ids_detection",
+                    "event_type": "ids_detection",
+                    "timestamp": time.time(),
+                    "detected": True,
+                    "execution_id": execution_id,
+                    "message_id": receiver_result.get("message_id"),
+                    "attack_id": "vehicle_flag_charging",
+                    "attack_type": receiver_result.get("attack_type", "charging_identity_spoofing"),
+                    "ecu": ecu,
+                    "field": "session_vehicle_id",
+                    "severity": "HIGH",
+                    "reason": receiver_result.get("reason", "Charging session identity validation failed."),
+                    "evidence": {
+                        "receiver_processed": receiver_result.get("processed"),
+                        "receiver_reason": receiver_result.get("reason"),
+                        "reported_vehicle_id": (
+                            message_data.get("vehicle_id")
+                            if isinstance(message_data, dict) else None
+                        ),
+                    },
+                    "mitigation_status": "blocked_by_receiver",
+                }
+            )
             return
 
         if ecu not in VALIDATED_TELEMETRY_ECUS:
@@ -516,18 +805,21 @@ class SecureEVRuntime:
             return
 
         try:
-            ground_truth = self.get_ground_truth()
+            ground_truth = (
+                prevalidated_ground_truth
+                if prevalidated_finding is not None
+                else self.get_ground_truth()
+            )
             trusted_soc = self.state.battery_soc if self.state is not None else None
             if ecu in {"VCU", "TCU"} and ground_truth is None:
                 return
 
-            finding = self.ground_truth_validator.validate_message(
+            finding = prevalidated_finding or self.ground_truth_validator.validate_message(
                 topic,
                 payload,
                 carla_ground_truth=ground_truth,
                 trusted_battery_soc=trusted_soc,
             )
-            message_id = payload.get("message_id")
             if isinstance(message_id, str):
                 with self._attack_condition:
                     self._telemetry_outcomes[message_id] = {
@@ -546,6 +838,8 @@ class SecureEVRuntime:
                     "type": "telemetry_finding",
                     "event_type": "ground_truth_validation",
                     "timestamp": time.time(),
+                    "execution_id": execution_id,
+                    "message_id": message_id,
                     "detected": bool(finding.detected),
                     "attack_type": finding.attack_type,
                     "ecu": finding.ecu,
@@ -593,6 +887,8 @@ class SecureEVRuntime:
                             "type": "response_action",
                             "event_type": "response",
                             "timestamp": action.timestamp,
+                            "execution_id": execution_id,
+                            "message_id": message_id,
                             "action": action.action,
                             "ecu": action.ecu,
                             "attack_type": action.attack_type,
@@ -622,8 +918,84 @@ class SecureEVRuntime:
             self._receiver_waiters[str(message_id)] = (event, dict(result))
             event.set()
 
+    def _reject_ips_input(
+        self,
+        *,
+        attack_id: str,
+        attack_type: str,
+        ecu: str,
+        field: str,
+        severity: str,
+        reason: str,
+        message_id: Any,
+        execution_id: str | None,
+        evidence: dict[str, Any],
+        response_action: str,
+    ) -> None:
+        timestamp = time.time()
+        if isinstance(message_id, str):
+            with self._attack_condition:
+                self._telemetry_outcomes[message_id] = {
+                    "detected": True,
+                    "attack_type": attack_type,
+                    "reason": reason,
+                }
+                if len(self._telemetry_outcomes) > 500:
+                    self._telemetry_outcomes.pop(next(iter(self._telemetry_outcomes)))
+                self._attack_condition.notify_all()
+
+        self._emit(
+            {
+                "type": "ids_detection",
+                "event_type": "ids_detection",
+                "timestamp": timestamp,
+                "detected": True,
+                "execution_id": execution_id,
+                "message_id": message_id if isinstance(message_id, str) else None,
+                "attack_id": attack_id,
+                "attack_type": attack_type,
+                "ecu": ecu,
+                "field": field,
+                "severity": severity,
+                "reason": reason,
+                "evidence": evidence,
+                "mitigation_status": "blocked_by_ips",
+            }
+        )
+        self._emit(
+            {
+                "type": "response_action",
+                "event_type": "response",
+                "timestamp": timestamp,
+                "execution_id": execution_id,
+                "message_id": message_id if isinstance(message_id, str) else None,
+                "action": response_action,
+                "ecu": ecu,
+                "attack_type": attack_type,
+                "severity": severity,
+                "executed": True,
+                "reason": reason,
+            }
+        )
+        if isinstance(message_id, str):
+            self._ack_receiver_message(
+                message_id,
+                {
+                    "message_id": message_id,
+                    "processed": False,
+                    "detected": True,
+                    "reason": reason,
+                    "mitigation_status": "blocked_by_ips",
+                },
+            )
+
     def publish_and_wait_for_receiver(
-        self, topic: str, message: dict[str, Any], *, timeout: float = 3.0
+        self,
+        topic: str,
+        message: dict[str, Any],
+        *,
+        timeout: float = 3.0,
+        execution_id: str | None = None,
     ) -> dict[str, Any]:
         if self.publisher is None:
             raise RuntimeError("Local MQTT publisher is unavailable.")
@@ -633,10 +1005,17 @@ class SecureEVRuntime:
         event = threading.Event()
         with self._receiver_lock:
             self._receiver_waiters[message_id] = (event, None)
+            if execution_id is not None:
+                self._attack_execution_by_message_id[message_id] = execution_id
+                if len(self._attack_execution_by_message_id) > 500:
+                    self._attack_execution_by_message_id.pop(
+                        next(iter(self._attack_execution_by_message_id))
+                    )
         published = self.publisher.publish(topic, message, qos=1)
         if not published:
             with self._receiver_lock:
                 self._receiver_waiters.pop(message_id, None)
+                self._attack_execution_by_message_id.pop(message_id, None)
             return {"published": False, "consumed": False, "message_id": message_id}
         received = event.wait(timeout)
         with self._receiver_lock:
@@ -646,7 +1025,9 @@ class SecureEVRuntime:
             "message_id": message_id, "receiver_result": result,
         }
 
-    def deliver_bcm_command(self, command: str) -> dict[str, Any]:
+    def deliver_bcm_command(
+        self, command: str, execution_id: str | None = None
+    ) -> dict[str, Any]:
         if command not in {"lock", "unlock"}:
             raise ValueError("BCM command must be lock or unlock.")
         self.control_sequence += 1
@@ -654,13 +1035,23 @@ class SecureEVRuntime:
             ecu="BCM", message_type="command", data={"command": command},
             sequence=self.control_sequence, vehicle_id=VEHICLE_ID,
         )
-        return self.publish_and_wait_for_receiver(BCM_COMMAND, message)
+        return self.publish_and_wait_for_receiver(
+            BCM_COMMAND, message, execution_id=execution_id
+        )
 
-    def publish_gps_attack(self, scenario: Any) -> dict[str, Any]:
-        return self.publish_and_wait_for_receiver(scenario.topic, scenario.message)
+    def publish_gps_attack(
+        self, scenario: Any, execution_id: str | None = None
+    ) -> dict[str, Any]:
+        return self.publish_and_wait_for_receiver(
+            scenario.topic, scenario.message, execution_id=execution_id
+        )
 
-    def publish_charging_session(self, message: dict[str, Any]) -> dict[str, Any]:
-        return self.publish_and_wait_for_receiver(CHARGING_TELEMETRY, message)
+    def publish_charging_session(
+        self, message: dict[str, Any], execution_id: str | None = None
+    ) -> dict[str, Any]:
+        return self.publish_and_wait_for_receiver(
+            CHARGING_TELEMETRY, message, execution_id=execution_id
+        )
 
     def _on_security_event(self, event: Any) -> None:
         message_id = getattr(event, "message_id", None)
@@ -688,35 +1079,9 @@ class SecureEVRuntime:
             }
         )
 
-        # A forged vehicle identity requesting acceleration warrants a
-        # controlled safe stop. Other rejected commands never reached the
-        # VCU and must not disturb otherwise healthy vehicle motion.
-        if (
-            getattr(event, "action", None) == "BLOCK"
-            and getattr(event, "reason", None) == "unexpected vehicle_id"
-            and self.response_engine is not None
-        ):
-            action = self.response_engine.emergency_brake(
-                ecu=str(getattr(event, "ecu", None) or "VCU"),
-                attack_type="control_injection",
-                severity="HIGH",
-                reason=str(getattr(event, "reason", "blocked malicious control command")),
-            )
-            self._request_safe_stop()
-            self._emit(
-                {
-                    "type": "response_action",
-                    "event_type": "response",
-                    "timestamp": action.timestamp,
-                    "action": action.action,
-                    "ecu": action.ecu,
-                    "attack_type": action.attack_type,
-                    "severity": action.severity,
-                    "executed": action.executed,
-                    "reason": action.reason,
-                }
-            )
-        elif getattr(event, "action", None) == "BLOCK":
+        # A command rejected before reaching the VCU does not by itself
+        # require stopping an otherwise trusted autonomous patrol.
+        if getattr(event, "action", None) == "BLOCK":
             self._emit(
                 {
                     "type": "response_action",
@@ -735,7 +1100,8 @@ class SecureEVRuntime:
         if self.bridge is None or self.bridge.vehicle is None:
             return None
         try:
-            return self.bridge.get_ground_truth_state()
+            with self._carla_operation_lock:
+                return self.bridge.get_ground_truth_state()
         except Exception:
             return None
 
@@ -781,17 +1147,32 @@ class SecureEVRuntime:
         control = self.control_bridge
         response = self.runtime_response
         bridge = self.bridge
-        vehicle_status = (
-            bridge.get_vehicle_status()
-            if bridge is not None and callable(getattr(bridge, "get_vehicle_status", None))
-            else {"spawned": False, "actor_id": None, "type_id": None,
-                  "door_animation_supported": None}
-        )
+        if bridge is not None:
+            with self._carla_operation_lock:
+                vehicle_status = (
+                    bridge.get_vehicle_status()
+                    if callable(getattr(bridge, "get_vehicle_status", None))
+                    else {"spawned": False, "actor_id": None, "type_id": None,
+                          "door_animation_supported": None}
+                )
+                autonomy_status = bridge.get_autonomy_status()
+        else:
+            vehicle_status = {
+                "spawned": False,
+                "actor_id": None,
+                "type_id": None,
+                "door_animation_supported": None,
+            }
+            autonomy_status = {"enabled": False, "mode": "MANUAL"}
         return {
             "running": self.running,
+            "protection_mode": self.intrusion_prevention.mode,
             "started_at": self.started_at,
             "last_loop_time": self.last_loop_time,
+            "last_loop_stage": self.last_loop_stage,
+            "last_loop_error": self.last_loop_error,
             "start_error": self.start_error,
+            "digital_twin": self.manager.status() if self.manager is not None else None,
             "vehicle_id": VEHICLE_ID,
             "carla_vehicle": vehicle_status,
             "ecu_status": self.get_ecu_status(),
@@ -815,7 +1196,7 @@ class SecureEVRuntime:
             "charging": self.charging.telemetry() if self.charging is not None else {},
             "tcu": self.tcu.telemetry() if self.tcu is not None else {},
             "ota": self.ota.telemetry() if self.ota is not None else {},
-            "autonomy": self.bridge.get_autonomy_status() if self.bridge is not None else {"enabled": False, "mode": "MANUAL"},
+            "autonomy": autonomy_status,
         }
 
     def camera_status(self) -> dict[str, Any]:
@@ -875,17 +1256,19 @@ class SecureEVRuntime:
         view = str(view).strip().lower()
         if view not in {"front", "rear"}:
             raise ValueError("Camera view must be front or rear.")
-        if self.bridge.camera is not None and self.bridge.camera_view == view:
+        with self._carla_operation_lock:
+            if self.bridge.camera is not None and self.bridge.camera_view == view:
+                self.camera_enabled = True
+                return True, f"CARLA {view} camera is already enabled."
+            self.bridge.attach_rgb_camera(width=320, height=180, fov=90.0, view=view)
             self.camera_enabled = True
-            return True, f"CARLA {view} camera is already enabled."
-        self.bridge.attach_rgb_camera(width=320, height=180, fov=90.0, view=view)
-        self.camera_enabled = True
         return True, f"CARLA {view} camera enabled."
 
     def disable_camera(self) -> tuple[bool, str]:
         """Detach the RGB camera to reduce rendering/GPU load."""
-        if self.bridge is not None:
-            self.bridge.disable_rgb_camera()
+        with self._carla_operation_lock:
+            if self.bridge is not None:
+                self.bridge.disable_rgb_camera()
         self.camera_enabled = False
         return True, "CARLA camera disabled."
 
@@ -1020,6 +1403,36 @@ class SecureEVRuntime:
             raise RuntimeError("Start the SecureEV runtime before launching attacks.")
 
         name = name.strip().lower()
+        if name not in LEGACY_ATTACK_IDS:
+            raise ValueError(f"Unsupported attack: {name}")
+        targets = {
+            "gps_spoofing": "TCU",
+            "speed_spoofing": "VCU",
+            "battery_soc_spoofing": "BMS",
+            "unauthorized_acceleration": "VCU",
+            "out_of_range_control": "VCU",
+            "unauthorized_command": "VCU",
+            "replay_control": "VCU",
+            "cloud_update_attack": "OTA",
+            "ecu_update_attack": "OTA",
+        }
+        blocked = self.reject_attack_attempt(name, target=targets[name])
+        if blocked:
+            reason = str(blocked["decision"]["reason"])
+            return {
+                "name": name,
+                "execution_id": blocked["execution_id"],
+                "topic": "ips/attack",
+                "ecu": targets[name],
+                "description": "IPS blocked this controlled scenario before execution.",
+                "published": False,
+                "detected": True,
+                "defended": True,
+                "status": "blocked",
+                "defense_reason": reason,
+                "timestamp": blocked["timestamp"],
+                "state_changed": False,
+            }
         sequence = self.control_sequence + 1000
 
         if name == "gps_spoofing":

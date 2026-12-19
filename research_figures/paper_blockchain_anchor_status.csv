@@ -1,0 +1,3 @@
+anchor_status,count,source_table
+anchored,3,blockchain_anchors
+ledger_mismatch,1,blockchain_anchors

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.main import app
+from database import db as database
 from database.db import init_db
 from database.models import (
     AttackRecord,
@@ -23,6 +24,7 @@ def test_person2_routes_are_present() -> None:
         "/ecus",
         "/security/alerts",
         "/security/status",
+        "/security/protection-mode",
         "/attacks",
         "/responses",
         "/runtime/status",
@@ -63,3 +65,25 @@ def test_database_tables_initialize() -> None:
     from database.db import Base
 
     assert expected.issubset(Base.metadata.tables.keys())
+
+
+def test_database_initialization_adds_execution_id_to_existing_response_table(tmp_path, monkeypatch) -> None:
+    from sqlalchemy import create_engine, inspect, text
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE responses ("
+                "id INTEGER PRIMARY KEY, recorded_at DATETIME, action VARCHAR(64), "
+                "ecu VARCHAR(32), attack_type VARCHAR(96), severity VARCHAR(16), "
+                "executed BOOLEAN, reason TEXT)"
+            )
+        )
+    monkeypatch.setattr(database, "engine", engine)
+
+    database.init_db()
+
+    columns = {column["name"] for column in inspect(engine).get_columns("responses")}
+    assert "execution_id" in columns
+    engine.dispose()

@@ -38,7 +38,8 @@ def make_runtime(publish=True):
 
     runtime.bridge = Bridge()
     runtime.tcu = TCU(state, runtime.bridge)
-    def publish_gps_attack(scenario):
+    def publish_gps_attack(scenario, execution_id=None):
+        runtime.last_attack_execution_id = execution_id
         sent = runtime.data_attacker.publish_attack(scenario)
         if not sent:
             return {"published": False, "consumed": False}
@@ -84,13 +85,33 @@ def test_attack_registration_and_existing_tcu_mqtt_path():
     assert runtime.state.reported_gps["x"] == 500.5
 
 
+def test_relative_offset_demo_uses_live_position_and_reports_detection_margin():
+    runtime, publisher = make_runtime()
+    result = GeolocationSpoofingAttack.execute(
+        runtime,
+        {"coordinate_mode": "offset", "x": 20, "y": -20, "z": 0},
+    ).as_dict()
+
+    details = result["details"]
+    assert result["status"] == "completed"
+    assert details["coordinate_mode"] == "offset"
+    assert details["coordinate_input"] == {"x": 20.0, "y": -20.0, "z": 0.0}
+    assert details["reported_coordinates"] == {"x": 121.0, "y": 182.0, "z": 4.0}
+    assert details["gps_deviation_m"] == 28.284271247461902
+    assert details["expected_detection"] is True
+    assert details["detection_tolerance_m"] == 5.0
+    assert publisher.messages[0][1]["data"]["reported_gps"] == details["reported_coordinates"]
+    assert runtime.bridge.vehicle.transform == (101.0, 202.0, 4.0)
+
+
 def test_publish_failure_returns_failed_structured_result():
     runtime, _ = make_runtime(publish=False)
     result = GeolocationSpoofingAttack.execute(runtime, {}).as_dict()
     assert result["status"] == "failed"
     assert result["details"]["published"] is False
+    assert result["details"]["coordinate_mode"] == "offset"
     assert result["details"]["reported_coordinates"] == {
-        "x": 99999.0, "y": -99999.0, "z": 10.0
+        "x": 121.0, "y": 182.0, "z": 4.0
     }
 
 
@@ -102,8 +123,27 @@ def test_tcu_consumes_received_message_and_preserves_independent_ground_truth():
     assert runtime.get_ground_truth()["location"]["x"] == 101
 
 
+def test_attack_manager_correlates_gps_execution_with_receiver_result():
+    runtime, _publisher = make_runtime()
+    manager = AttackExecutionManager()
+    execution = manager.start("geolocation_spoofing", {}, runtime)
+    manager._futures[execution["execution_id"]].result(timeout=2)
+
+    completed = manager.status(execution["execution_id"])
+    assert runtime.last_attack_execution_id == execution["execution_id"]
+    assert completed["result"]["details"]["execution_id"] == execution["execution_id"]
+    manager._pool.shutdown(wait=True)
+
+
 def test_invalid_coordinates_and_missing_attacker_are_rejected():
-    for params in ({"x": float("nan")}, {"y": "west"}, {"z": True}, None):
+    for params in (
+        {"x": float("nan")},
+        {"y": "west"},
+        {"z": True},
+        {"coordinate_mode": []},
+        {"coordinate_mode": "absolute", "x": 1, "y": 2},
+        None,
+    ):
         try:
             GeolocationSpoofingAttack.validate(params)
             assert False, "invalid coordinates should be rejected"

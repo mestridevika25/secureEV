@@ -1,13 +1,21 @@
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 async function request(path, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(`SecureEV API is unreachable at ${API_BASE}. Start CARLA and SecureEV, then retry.`);
+    }
+    throw error;
+  }
 
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
@@ -28,6 +36,13 @@ export const api = {
   getSummary: () => request('/reports/summary'),
   getEvaluation: () => request('/reports/evaluation'),
   getSecurityAlerts: () => request('/security/alerts?limit=50'),
+  getBlockchainStatus: () => request('/blockchain/status'),
+  getBlockchainAnchors: () => request('/blockchain/anchors?limit=50'),
+  verifyBlockchainAnchor: (eventId) => request(`/blockchain/anchors/${encodeURIComponent(eventId)}/verify`),
+  getProtectionMode: () => request('/security/protection-mode'),
+  setProtectionMode: (mode) => request('/security/protection-mode', {
+    method: 'PUT', body: JSON.stringify({ mode }),
+  }),
   getAttacks: () => request('/history/attacks?limit=50'),
   getResponses: () => request('/history/responses?limit=50'),
   getSecurityHistory: () => request('/history/security?limit=100'),

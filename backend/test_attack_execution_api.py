@@ -78,17 +78,17 @@ def test_attack_catalogue_launch_status_and_unknown_id(monkeypatch):
     publisher = RecordingPublisher()
     runtime.publisher = publisher
     runtime.data_attacker = DataSpoofingAttacker(publisher)
-    def deliver_bcm(command):
+    def deliver_bcm(command, execution_id=None):
         message = {"ecu": "BCM", "message_type": "command", "message_id": "api-bcm", "data": {"command": command}}
         receiver_result = runtime.bcm.consume_command(message)
         return {"published": True, "consumed": True, "receiver_result": receiver_result}
     runtime.deliver_bcm_command = deliver_bcm
-    def deliver_gps(scenario):
+    def deliver_gps(scenario, execution_id=None):
         sent = runtime.data_attacker.publish_attack(scenario)
         received = runtime.tcu.consume_telemetry(scenario.message) if sent else {}
         return {"published": sent, "consumed": bool(received), "receiver_result": received}
     runtime.publish_gps_attack = deliver_gps
-    def deliver_charging(message):
+    def deliver_charging(message, execution_id=None):
         sent = publisher.publish(CHARGING_TELEMETRY, message, qos=1)
         received = runtime.charging.consume_session_telemetry(message) if sent else {}
         return {"published": sent, "consumed": bool(received.get("processed")), "receiver_result": received}
@@ -143,7 +143,8 @@ def test_attack_catalogue_launch_status_and_unknown_id(monkeypatch):
     assert ecu_status["status"] == "completed"
     assert ecu_status["result"]["target"] == "BCM"
     assert ecu_status["result"]["details"]["package_integrity"] == "tampered"
-    assert ecu_status["result"]["details"]["firmware_after"] == "4.2.1-tampered"
+    assert ecu_status["result"]["details"]["firmware_after"] == "1.0.0"
+    assert ecu_status["result"]["details"]["update_state"] == "rejected_by_ota"
 
     unlock_started = main.start_attack_execution("unlock_lock", main.AttackExecutionRequest())
     unlock_id = unlock_started["execution_id"]
@@ -186,12 +187,12 @@ def test_attack_catalogue_launch_status_and_unknown_id(monkeypatch):
     assert charging_status["status"] == "completed"
     assert charging_status["result"]["target"] == "CHG"
     assert charging_status["result"]["details"]["session_id"] == "CHG-SESSION-SIM-001"
-    assert charging_status["result"]["details"]["vehicle_flag"] == "FLAGGED"
-    assert charging_status["result"]["details"]["session_status"] == "flagged"
-    assert runtime.charging.vehicle_flag == "FLAGGED"
+    assert charging_status["result"]["details"]["vehicle_flag"] == "NORMAL"
+    assert charging_status["result"]["details"]["session_status"] == "idle"
+    assert runtime.charging.vehicle_flag == "NORMAL"
     assert published_messages[-1][0] == CHARGING_TELEMETRY
     assert published_messages[-1][1]["data"]["vehicle_id"] == "SEV-ALTERED-999"
-    assert charging_status["result"]["details"]["consumed"] is True
+    assert charging_status["result"]["details"]["consumed"] is False
 
     camera_started = main.start_attack_execution(
         "dashcam_rear_camera", main.AttackExecutionRequest(parameters={"mode": "blackout"})
@@ -231,5 +232,8 @@ def test_attack_catalogue_launch_status_and_unknown_id(monkeypatch):
     except HTTPException as exc:
         assert exc.status_code == 404
     assert [event["execution"]["status"] for event in events] == (
-        ["running", "completed"] * 7 + ["running", "cancelled"]
+        ["running", "completed"] * 4
+        +         ["running", "completed"]
+        + ["running", "completed"] * 2
+        + ["running", "cancelled"]
     )

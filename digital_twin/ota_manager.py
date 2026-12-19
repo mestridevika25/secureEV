@@ -96,13 +96,17 @@ class OTAManager(BaseECU):
         previous = self.ecu_update_states.get(ecu_id, {}).get(
             "firmware_version", self.vehicle_state.firmware_version
         )
+        accepted = package_integrity == "valid"
+        rejection_reason = None if accepted else "Package integrity check failed."
         state = {
             "ecu_id": ecu_id, "previous_firmware_version": previous,
-            "firmware_version": version.strip(), "update_state": "applied",
+            "firmware_version": version.strip() if accepted else previous,
+            "update_state": "applied" if accepted else "rejected",
             "package_status": "received", "package_integrity": package_integrity,
             "package_size": len(package_data), "package_received": True,
             "update_processing_status": "processed", "attempted_version": version.strip(),
-            "resulting_update_state": "applied", "last_update_error": None,
+            "resulting_update_state": "applied" if accepted else "rejected_by_ota",
+            "last_update_error": rejection_reason,
         }
         self.ecu_update_states[ecu_id] = state
         return dict(state)

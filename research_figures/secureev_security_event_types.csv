@@ -1,0 +1,7 @@
+security_event_type,count,source_table
+ids_detection,21,security_events
+gateway,18,security_events
+ground_truth_validation,17,security_events
+security_event,15,security_events
+firmware_integrity,4,security_events
+maintenance_log_integrity,2,security_events

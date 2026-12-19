@@ -36,6 +36,7 @@ class DigitalTwinManager:
 
         self.running = False
         self.tick_count = 0
+        self.current_ecu: str | None = None
 
     # ---------------------------------------------------------
     # ECU registration
@@ -72,8 +73,10 @@ class DigitalTwinManager:
         telemetry = {}
 
         for ecu_id, ecu in self.ecus.items():
+            self.current_ecu = ecu_id
             telemetry[ecu_id] = ecu.tick()
 
+        self.current_ecu = None
         self.tick_count += 1
 
         return telemetry
@@ -129,6 +132,7 @@ class DigitalTwinManager:
             "tick_count": self.tick_count,
             "tick_rate_hz": self.tick_rate_hz,
             "ecu_count": len(self.ecus),
+            "current_ecu": self.current_ecu,
             "ecus": {
                 ecu_id: ecu.status
                 for ecu_id, ecu in self.ecus.items()

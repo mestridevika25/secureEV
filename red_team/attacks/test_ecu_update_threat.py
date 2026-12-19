@@ -10,7 +10,7 @@ def test_module_is_registered_for_receiver_side_ecu_target():
     assert ECUUpdateThreatAttack.target == "ECU receiver"
 
 
-def test_tampered_package_changes_only_selected_ecu_update_state():
+def test_tampered_package_is_rejected_by_selected_ecu_receiver():
     ota = OTAManager(VehicleState(battery_soc=80))
     original_vehicle_firmware = ota.vehicle_state.firmware_version
 
@@ -23,15 +23,16 @@ def test_tampered_package_changes_only_selected_ecu_update_state():
     details = result["details"]
     assert details["update_stage"] == "ecu_receiver"
     assert details["package_integrity"] == "tampered"
-    assert details["update_state"] == "applied"
+    assert details["update_state"] == "rejected_by_ota"
     assert details["firmware_before"] == original_vehicle_firmware
-    assert details["firmware_after"] == "4.2.1-tampered"
-    assert ota.ecu_update_states["BCM"]["firmware_version"] == "4.2.1-tampered"
+    assert details["firmware_after"] == original_vehicle_firmware
+    assert details["last_update_error"] == "Package integrity check failed."
+    assert ota.ecu_update_states["BCM"]["firmware_version"] == original_vehicle_firmware
     assert ota.vehicle_state.firmware_version == original_vehicle_firmware
     assert "VCU" not in ota.ecu_update_states
 
 
-def test_runtime_bms_consumes_tampered_package_and_owns_resulting_state():
+def test_runtime_bms_rejects_tampered_package_and_preserves_firmware():
     state = VehicleState(battery_soc=80)
     ota = OTAManager(state)
     bms = BMS(state)
@@ -40,10 +41,10 @@ def test_runtime_bms_consumes_tampered_package_and_owns_resulting_state():
     result = ECUUpdateThreatAttack.execute(runtime, {"target_ecu": "BMS", "version": "4.2.1-threat"}).as_dict()
     assert result["details"]["package_received"] is True
     assert result["details"]["update_processing_status"] == "processed"
-    assert result["details"]["update_state"] == "applied"
-    assert bms.telemetry()["firmware_version"] == "4.2.1-threat"
+    assert result["details"]["update_state"] == "rejected_by_ota"
+    assert bms.telemetry()["firmware_version"] == "1.0.0"
     assert bms.telemetry()["update_state"]["attempted_version"] == "4.2.1-threat"
-    assert ota.telemetry()["ecu_update_states"]["BMS"]["firmware_version"] == "4.2.1-threat"
+    assert ota.telemetry()["ecu_update_states"]["BMS"]["firmware_version"] == "1.0.0"
 
 
 def test_parameters_and_missing_ota_are_rejected():
